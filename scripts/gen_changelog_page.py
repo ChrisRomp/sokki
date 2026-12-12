@@ -6,7 +6,10 @@ releases, so the page lists every release and can't fall behind.
     scripts/gen_changelog_page.py --check    # exit 1 if the page is stale
 
 Takes each release's "What's new" (or "What's in it") bullets, as written in
-the release notes. Until 1.12.2026 the page was written by hand and stopped at
+the release notes; notes without that heading (from 0.2.153 on they are only
+bullets) give all their top-level bullets. Only the oldest release may have
+none ("First release."): from 0.2.153 to 0.2.156 every new release showed
+"First release." on sokki.org, so an empty one now stops the script. Until 1.12.2026 the page was written by hand and stopped at
 0.2.0 while 0.2.91 was out.
 """
 
@@ -44,7 +47,8 @@ def bullets(body: str) -> list[str]:
     next bold heading ("**Requirements:**")."""
     lines = body.replace("\r\n", "\n").split("\n")
     out: list[str] = []
-    inside = False
+    # Notes without a "What's new" heading are only the bullets themselves.
+    inside = not any(re.match(r"^\*\*What.s (new|in it)\*\*", l.strip()) for l in lines)
     for line in lines:
         s = line.strip()
         if re.match(r"^\*\*What.s (new|in it)\*\*", s):
@@ -68,10 +72,14 @@ def inline(md: str) -> str:
     return t.replace("'", "’")
 
 
-def section(r: dict) -> str:
+def section(r: dict, first: bool) -> str:
     version = r["tag_name"].lstrip("v")
     day = dt.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00")).date()
-    items = bullets(r.get("body") or "") or ["First release."]
+    items = bullets(r.get("body") or "")
+    if not items:
+        if not first:
+            sys.exit(f"{r['tag_name']}: no bullets found in its release notes")
+        items = ["First release."]
     lis = "\n".join(f"<li>{inline(b)}</li>" for b in items)
     return (
         f'<h2 class="title" id="v{version}">{version}</h2>\n'
@@ -82,7 +90,7 @@ def section(r: dict) -> str:
 def render(page: str, rels: list[dict]) -> str:
     a = page.index(START) + len(START)
     b = page.index(END, a)
-    return page[:a] + "\n" + "\n".join(section(r) for r in rels) + page[b:]
+    return page[:a] + "\n" + "\n".join(section(r, i == len(rels) - 1) for i, r in enumerate(rels)) + page[b:]
 
 
 def main() -> int:
