@@ -85,7 +85,9 @@ Then the README poster (the title frame plus a "Watch the demo" button, linked
 to sokki.org/#demo):
 
 ```bash
-ffmpeg -ss 1.9 -i video/out/demo-master.mp4 -frames:v 1 -vf scale=1440:-2 /tmp/title.png
+# the Windows cut's title ("Everything you say or type.") is the one for every OS;
+# the Mac cut's says "on your Mac" (Robin 13.12.: images must name every platform)
+ffmpeg -ss 1.9 -i website/demo-win.mp4 -frames:v 1 -vf scale=1440:-2 /tmp/title.png
 rsvg-convert -w 1440 docs/assets/demo-poster-button.svg -o /tmp/button.png
 ffmpeg -i /tmp/title.png -i /tmp/button.png -filter_complex overlay -q:v 3 docs/assets/demo-poster.jpg
 ```
