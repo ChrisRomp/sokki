@@ -39,6 +39,10 @@ over (`SokkiDemoWindows` in `video/src/Composition.tsx`):
   maximise, close right) instead of the traffic lights.
 - "Fixes typos where Windows doesn’t." and "On your PC. Ready for your tools."
 - The terminal's prompt is PowerShell's `PS>`.
+- The your-data screenshot's subtitle: "All on this PC, 2.4 GB." (13.12.,
+  Robin: "Bitte auch videos und Bilder explizit prüfen"). `ShotSubtitlePatch`
+  follows the screenshot's rise and zoom; its place, ink and softness were
+  fitted by drawing "Mac" in its place and diffing that against the video.
 
 Meeting and the end are the Mac video's own frames, and so is its
 music. Title and dictation are drawn again (they hold no screenshot); the

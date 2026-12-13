@@ -49,7 +49,8 @@ When Zoom, Teams, Meet, Slack or FaceTime start a call, Sokki asks once. No bot 
 
 A 20 min call is ready about 3 min after you hang up, on an M-series Mac.
 
-<p align="center"><img src="docs/assets/settings.png" alt="Sokki settings window" width="720"></p>
+<!-- Fake app, made-up data: SHOT_DIR=docs/assets bunx playwright test tests/readme.spec.ts -->
+<p align="center"><img src="docs/assets/settings.png" alt="Sokki's meeting settings: ask during calls, record conversations by itself, remind me before meetings" width="720"></p>
 
 ```markdown
 # Launch plan for the spring campaign

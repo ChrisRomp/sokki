@@ -957,6 +957,96 @@ const TerminalPatch: React.FC = () => {
   );
 };
 
+/** The your-data screenshot's subtitle ("All on this Mac, 2.4 GB.") with
+ * "PC": same box, rise and zoom as the data scene's Shot, so the line
+ * moves with the screenshot underneath. Placed and coloured by sampling
+ * the Mac video's frames (docs/demo-video.md, Windows cut). */
+const SHOT_GROUND = "#141719"; // the screenshot's page as Remotion decodes it
+/** Fitted to the Mac line by rendering "Mac" in its place and diffing it
+ * against the video (centroid within 0.5 px, same ink): offset in the
+ * cover box, ink, and blur + stroke for the screenshot's softness (shot at
+ * 2×, shrunk, encoded twice). */
+const SUB = { x: 12.6, y: 9, ink: "#878a8c", blur: 0.8, stroke: 0.4 };
+const ShotSubtitlePatch: React.FC = () => {
+  const f = useCurrentFrame();
+  const appear = 6;
+  const r = rise(f, appear, 18);
+  const z = interpolate(f, [appear, appear + 90], [1.0, 1.06], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  // Around the old line in the 960×600 screenshot box, unzoomed, between
+  // the title above and the tiles below; its edges fade, so no box shows.
+  const cover = { left: 250, top: 66, width: 146, height: 30 };
+  const feather = (dir: string) =>
+    `linear-gradient(${dir}, transparent, #000 6px, #000 calc(100% - 6px), transparent)`;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 800,
+        top: 110,
+        width: 960,
+        height: 600,
+        overflow: "hidden",
+        transform: r.transform,
+      }}
+    >
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          transform: `scale(${z})`,
+          transformOrigin: "60% 20%",
+        }}
+      >
+        {/* The ground the scene fades from, then the page and line on top
+            at the screenshot's own opacity, so fades blend as in the Mac
+            video. */}
+        <div
+          style={{
+            position: "absolute",
+            ...cover,
+            background: VIDEO_GROUND,
+            maskImage: `${feather("to right")}, ${feather("to bottom")}`,
+            maskComposite: "intersect",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: SHOT_GROUND,
+              opacity: r.opacity * sceneFade(f, SCENES.data),
+            }}
+          >
+            <div
+              style={{
+                position: "absolute",
+                left: SUB.x,
+                top: SUB.y,
+                whiteSpace: "pre",
+                fontFamily: 'system-ui, -apple-system, "SF Pro Text", sans-serif',
+                // text-body 15px as in the app, then shrunk like the
+                // screenshot (shown at 0.75): SF spaces 11px text wider.
+                fontSize: 15,
+                lineHeight: 1,
+                transform: "scale(0.75)",
+                transformOrigin: "0 0",
+                color: SUB.ink,
+                filter: `blur(${SUB.blur}px)`,
+                WebkitTextStroke: `${SUB.stroke}px ${SUB.ink}`,
+              }}
+            >
+              All on this PC, 2.4 GB.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const MAC_VIDEO = "shots/mac-demo.mp4";
 
 export const WindowsDemo: React.FC = () => {
@@ -1013,6 +1103,7 @@ export const WindowsDemo: React.FC = () => {
               sub="Markdown, SQL and a command line. Hooks run your scripts after each meeting."
               cover={{ left: 110, top: 262, width: 520, height: 90 }}
             />
+            <ShotSubtitlePatch />
             <TerminalPatch />
           </>,
           "Your data (patched)",
