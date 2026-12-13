@@ -38,7 +38,10 @@ over (`SokkiDemoWindows` in `video/src/Composition.tsx`):
 - Dictation and Autocorrect: Windows window bars (title left, minimise,
   maximise, close right) instead of the traffic lights.
 - "Fixes typos where Windows doesn’t." and "On your PC. Ready for your tools."
-- The terminal's prompt is PowerShell's `PS>`.
+- The terminal's prompt is PowerShell's `PS>`. Under each Mac line, as far
+  as it is typed, the patch lays the video's ground first, so the Mac's
+  "$ sokki search" no longer shows through while the terminal fades in and
+  out (until 13.12. it did, around 0:31).
 - The your-data screenshot's subtitle: "All on this PC, 2.4 GB." (13.12.,
   Robin: "Bitte auch videos und Bilder explizit prüfen"). `ShotSubtitlePatch`
   follows the screenshot's rise and zoom; its place, ink and softness were

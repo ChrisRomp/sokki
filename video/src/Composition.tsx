@@ -911,22 +911,53 @@ const BarPatch: React.FC<{
 const TerminalPatch: React.FC = () => {
   const f = useCurrentFrame();
   const r = rise(f, 14, 18);
+  const box = {
+    position: "absolute" as const,
+    left: 900,
+    top: 640,
+    width: 940,
+    height: 470,
+    borderRadius: 16,
+    padding: "28px 32px",
+    fontFamily: MONO,
+    fontSize: 21,
+    lineHeight: 1.6,
+    transform: r.transform,
+  };
+  const lineStyle = (l: (typeof TERMINAL)[number], i: number) => ({
+    whiteSpace: "pre" as const,
+    overflow: "hidden",
+    minHeight: "1.6em",
+    marginTop: l.text.startsWith("$") && i > 0 ? 10 : 0,
+  });
   return (
+    <>
+      {/* While the terminal fades in and out it is see-through, and the
+          Mac video's own "$ sokki search" showed through "PS>" (13.12.).
+          Under each Mac line, exactly as far as it is typed, the video's
+          ground, opaque; the rest of the box stays the video's, so the
+          screenshot and its glow behind the terminal fade as on the Mac. */}
+      <div style={{ ...box, border: "1px solid transparent" }}>
+        {TERMINAL.map((l, i) => {
+          const mac = l.text.startsWith("$")
+            ? l.text.slice(0, Math.max(0, Math.floor((f - l.at) * 1.6)))
+            : f >= l.at
+              ? l.text
+              : "";
+          return (
+            <div key={i} style={lineStyle(l, i)}>
+              <span style={{ color: "transparent", background: VIDEO_GROUND }}>
+                {mac}
+              </span>
+            </div>
+          );
+        })}
+      </div>
     <div
       style={{
-        position: "absolute",
-        left: 900,
-        top: 640,
-        width: 940,
-        height: 470,
-        borderRadius: 16,
+        ...box,
         background: "#0b0c0e",
         border: `1px solid rgba(255,255,255,0.12)`,
-        padding: "28px 32px",
-        fontFamily: MONO,
-        fontSize: 21,
-        lineHeight: 1.6,
-        transform: r.transform,
         opacity: r.opacity * sceneFade(f, SCENES.data),
       }}
     >
@@ -941,19 +972,14 @@ const TerminalPatch: React.FC = () => {
         return (
           <div
             key={i}
-            style={{
-              color: l.dim ? C.ink3 : C.ink,
-              whiteSpace: "pre",
-              overflow: "hidden",
-              minHeight: "1.6em",
-              marginTop: isCmd && i > 0 ? 10 : 0,
-            }}
+            style={{ ...lineStyle(l, i), color: l.dim ? C.ink3 : C.ink }}
           >
             {shown}
           </div>
         );
       })}
     </div>
+    </>
   );
 };
 
