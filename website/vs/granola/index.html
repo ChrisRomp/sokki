@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Granola alternative with no paid tier | Sokki</title>
+<meta name="description" content="Sokki vs Granola: meeting notes on your Mac or PC. Fully free: no paid tier, no trial, no account. Open source.">
+<link rel="canonical" href="https://sokki.org/vs/granola/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Sokki">
+<meta property="og:title" content="Free Granola alternative with no paid tier | Sokki">
+<meta property="og:description" content="Sokki vs Granola: meeting notes on your Mac or PC. Fully free: no paid tier, no trial, no account. Open source.">
+<meta property="og:image" content="https://sokki.org/og.png">
+<meta property="og:url" content="https://sokki.org/vs/granola/">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": "https://sokki.org/vs/granola/",
+      "url": "https://sokki.org/vs/granola/",
+      "name": "Free Granola alternative with no paid tier | Sokki",
+      "description": "Sokki vs Granola: meeting notes on your Mac or PC. Fully free: no paid tier, no trial, no account. Open source.",
+      "dateModified": "2026-12-14",
+      "about": {
+        "@id": "https://sokki.org/#app"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Sokki",
+          "item": "https://sokki.org/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Compare",
+          "item": "https://sokki.org/vs/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Sokki vs Granola",
+          "item": "https://sokki.org/vs/granola/"
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is there a free alternative to Granola?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes: Sokki, and it stays free. Sokki writes meeting notes like Granola, without a plan, a trial or a 30-day window. Granola Basic is free but shows only the last 30 days; Business is $14 and Enterprise from $35 per user a month (granola.ai/pricing, 14 Dec 2026)."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Why is Sokki free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Nothing to pay for. Sokki runs on your computer, not on servers someone has to rent, and the models are open. Each summary ends with one small line naming Sokki; supporters (from €15) can turn it off. The long version: sokki.org/why-free."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Where does my meeting go with Granola, and with Sokki?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Granola: four cloud companies. Sokki: nowhere. According to Granola’s security page, Deepgram and AssemblyAI transcribe your call and OpenAI and Anthropic write the summary; the notes stay on Granola’s servers until you delete them. Sokki does all of it on your Mac or PC, and your meetings never reach Sokki."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does anything ever leave my computer?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Only what you send. If Claude Code or Codex is signed in, setup offers it for summaries and tells you the transcript then goes to Anthropic or OpenAI; you can keep the built-in model (Gemma 4 E4B) instead. And if you turn it on, Sokki mails the note to the people in the call from your own Gmail or Mail."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is there an open-source Granola?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Sokki is one. Granola is closed source. The code is on GitHub at github.com/feynnon/sokki: MIT for the source, GPL-3.0 for the apps as shipped (because of the autocorrect)."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does a bot join my call?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No, with either app. Sokki records your microphone and the call’s sound on your computer as two tracks and removes echo. When Zoom, Microsoft Teams, Google Meet, Slack or FaceTime start a call, it asks once. A 20-minute call is a note about 3 minutes after you hang up."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Sokki work offline?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes, on a plane too. Once the models are downloaded (about 1 GB for speech, 5 GB for notes), Sokki records, transcribes and summarises without internet. Granola needs a connection, because its transcription runs in the cloud."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Claude read my Sokki notes?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes, if you let it. Sokki has a local, read-only MCP server for Claude Desktop, Claude Code, Codex and Cursor; setup connects each with one switch. Granola’s MCP server runs on Granola’s servers, Sokki’s on your computer. What a cloud assistant reads leaves your computer, and Sokki logs each read."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "When is Granola the better choice?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Phones, typed notes, teams. Granola records in-person meetings on iPhone and Android and starts from an Apple Watch; Sokki has no phone app yet. It merges the notes you type during a call with the transcript, and has templates. It has shared folders, CRM sync, SSO and SOC 2; Sokki has no team features."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do I switch from Granola to Sokki?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Download, let setup pick a model, take your next call. Download it at sokki.org/get (Mac or Windows, no account). Setup picks the speech model for your computer and downloads it once. Your Granola notes stay in Granola; Sokki can’t import them yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Who makes Sokki?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "One developer, in the open. Sokki is made by Robin, an independent developer, on top of the open-source dictation app Handy, after a paid dictation app put a free, open model behind a paywall. Every change is public on GitHub and in the changelog. “Superwhisper told me I’m out of dictation words on my current plan. For an open-source model that runs on my own Mac. So I built Sokki.” Robin, who made Sokki"
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="wrap nav">
+<a href="/" class="brand" aria-label="Sokki home">
+<svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="11" width="5" height="22" rx="2.5" fill="#ecedef"/><rect x="13" y="17" width="5" height="22" rx="2.5" fill="#ecedef"/><rect x="21" y="23" width="5" height="22" rx="2.5" fill="#ecedef"/><rect x="29.5" y="29" width="5" height="26" rx="2.5" fill="#8ab4ff"/><rect x="38" y="23" width="5" height="22" rx="2.5" fill="#ecedef"/><rect x="46" y="17" width="5" height="22" rx="2.5" fill="#ecedef"/><rect x="54" y="11" width="5" height="22" rx="2.5" fill="#ecedef"/></svg>
+Sokki</a>
+<nav class="links" aria-label="Main"><a href="/facts/" class="hide-sm">Facts</a><a href="/get/" class="hide-sm">Download</a><a href="/github" class="btn star"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>Star on GitHub</a></nav>
+</header>
+
+<main class="vs">
+<section class="wrap center hero" style="padding-top: 120px">
+<p class="eyebrow"><a href="/vs/">Compare</a> · Sokki vs Granola</p>
+<h1 class="display-xl">Free Granola alternative. No paid tier.</h1>
+<p class="lead" style="max-width: 640px; margin-left: auto; margin-right: auto">Sokki does meeting notes like Granola, on your own computer. Everything is free: no paid tier, no trial, no account.</p>
+<div class="buttons" style="margin-top: 32px">
+<a class="btn primary" href="/get/">Get Sokki, free</a>
+<a class="btn" href="https://github.com/feynnon/sokki">See the code on GitHub</a>
+</div>
+<div class="flows">
+<div class="card flow"><h3>Free. No paid tier.</h3><p>Granola’s plans run from $0 (30 days of notes) to $35+ per user a month. Sokki: nothing, for every feature.</p></div>
+<div class="card flow"><h3>On your computer.</h3><p>Your meeting stays on your Mac or PC. Granola sends your call to Deepgram, AssemblyAI, OpenAI and Anthropic.</p></div>
+<div class="card flow"><h3>Every note, kept.</h3><p>Markdown files in a folder you pick. Granola’s free plan shows 30 days.</p></div>
+</div>
+</section>
+<section class="wrap narrow prose sec" style="padding-top: 96px">
+<h2 class="title">Sokki vs Granola</h2>
+<table class="vs-table">
+<caption class="sr">Sokki and Granola compared</caption>
+<thead><tr><th scope="col"></th><th scope="col">Sokki</th><th scope="col">Granola</th></tr></thead>
+<tbody>
+<tr><th scope="row">Price</th><td class="us"><b>Free.</b> No paid tier, no trial, no card</td><td><b>$0 to $35+ a month.</b> Basic free; Business $14, Enterprise from $35 per user</td></tr>
+<tr><th scope="row">Free plan limit</th><td class="us"><b>None</b></td><td><b>30 days.</b> Basic shows the last 30 days of meetings</td></tr>
+<tr><th scope="row">Where your meeting goes</th><td class="us"><b>Nowhere.</b> Transcribed and summarised on your computer</td><td><b>Granola’s cloud.</b> Deepgram and AssemblyAI transcribe, OpenAI and Anthropic summarise</td></tr>
+<tr><th scope="row">Where notes live</th><td class="us"><b>A folder you pick,</b> as Markdown files</td><td><b>Granola’s servers,</b> until you delete them</td></tr>
+<tr><th scope="row">Works offline</th><td class="us"><b>Yes,</b> once the models are downloaded</td><td><b>No</b></td></tr>
+<tr><th scope="row">Bot in the call</th><td class="us"><b>No</b></td><td><b>No</b></td></tr>
+<tr><th scope="row">Account</th><td class="us"><b>None</b></td><td><b>Google or Microsoft</b></td></tr>
+<tr><th scope="row">Notes to the people in the call</th><td class="us"><b>Yes,</b> mailed from your own Gmail or Mail</td><td><b>Drafts,</b> on Business (Gmail)</td></tr>
+<tr><th scope="row">Dictation in any app</th><td class="us"><b>Yes,</b> on your computer</td><td><b>Yes,</b> voice typing (beta), in the cloud</td></tr>
+<tr><th scope="row">Teams and CRM</th><td class="us"><b>No</b></td><td><b>Yes,</b> shared folders; Notion, HubSpot, Salesforce on Business</td></tr>
+<tr><th scope="row">Phone and watch</th><td class="us"><b>No</b> (Android in development)</td><td><b>Yes,</b> iPhone, Android, Apple Watch</td></tr>
+<tr><th scope="row">Computers</th><td class="us"><b>Mac, Windows</b> (beta)</td><td><b>Mac, Windows</b></td></tr>
+<tr><th scope="row">Open source</th><td class="us"><b>Yes</b></td><td><b>No</b></td></tr>
+</tbody>
+</table>
+<p class="caption">Granola: from its own pages, <a href="https://www.granola.ai/pricing">granola.ai/pricing</a> (14 Dec 2026), <a href="https://www.granola.ai/security">granola.ai/security</a> (14 Dec 2026), <a href="https://docs.granola.ai/help-center/voice-typing/intro.md">Voice typing</a> (5 Dec 2026), <a href="https://docs.granola.ai/help-center/taking-notes/follow-up-emails.md">Follow-up emails</a> (5 Dec 2026). Prices and plans change; check them there. Sokki: <a href="/facts/">facts</a>, version 0.2.156.</p>
+
+<h2 class="title">What people ask before they switch</h2>
+<p class="caption">Short answer first, then the details and where they come from. Checked 14 December 2026.</p>
+<p class="vs-group">The money question</p>
+<h3 class="headline vs-q" id="is-there-a-free-alternative-to-granola">Is there a free alternative to Granola?</h3>
+<p><strong>Yes: Sokki, and it stays free.</strong> Sokki writes meeting notes like Granola, without a plan, a trial or a 30-day window. Granola Basic is free but shows only the last 30 days; Business is $14 and Enterprise from $35 per user a month (<a href="https://www.granola.ai/pricing">granola.ai/pricing</a>, 14 Dec 2026).</p>
+<h3 class="headline vs-q" id="why-is-sokki-free">Why is Sokki free?</h3>
+<p><strong>Nothing to pay for.</strong> Sokki runs on your computer, not on servers someone has to rent, and the models are open. Each summary ends with one small line naming Sokki; supporters (from €15) can turn it off. The long version: <a href="/why-free/">sokki.org/why-free</a>.</p>
+<p class="vs-group">Where your words go</p>
+<h3 class="headline vs-q" id="where-does-my-meeting-go-with-granola-and-with-sokki">Where does my meeting go with Granola, and with Sokki?</h3>
+<p><strong>Granola: four cloud companies. Sokki: nowhere.</strong> According to <a href="https://www.granola.ai/security">Granola’s security page</a>, Deepgram and AssemblyAI transcribe your call and OpenAI and Anthropic write the summary; the notes stay on Granola’s servers until you delete them. Sokki does all of it on your Mac or PC, and your meetings never reach Sokki.</p>
+<h3 class="headline vs-q" id="does-anything-ever-leave-my-computer">Does anything ever leave my computer?</h3>
+<p><strong>Only what you send.</strong> If Claude Code or Codex is signed in, setup offers it for summaries and tells you the transcript then goes to Anthropic or OpenAI; you can keep the built-in model (Gemma 4 E4B) instead. And if you turn it on, Sokki mails the note to the people in the call from your own Gmail or Mail.</p>
+<h3 class="headline vs-q" id="is-there-an-open-source-granola">Is there an open-source Granola?</h3>
+<p><strong>Sokki is one.</strong> Granola is closed source. The code is on GitHub at <a href="https://github.com/feynnon/sokki">github.com/feynnon/sokki</a>: MIT for the source, GPL-3.0 for the apps as shipped (because of the autocorrect).</p>
+<p class="vs-group">Living with it</p>
+<h3 class="headline vs-q" id="does-a-bot-join-my-call">Does a bot join my call?</h3>
+<p><strong>No, with either app.</strong> Sokki records your microphone and the call’s sound on your computer as two tracks and removes echo. When Zoom, Microsoft Teams, Google Meet, Slack or FaceTime start a call, it asks once. A 20-minute call is a note about 3 minutes after you hang up.</p>
+<h3 class="headline vs-q" id="does-sokki-work-offline">Does Sokki work offline?</h3>
+<p><strong>Yes, on a plane too.</strong> Once the models are downloaded (about 1 GB for speech, 5 GB for notes), Sokki records, transcribes and summarises without internet. Granola needs a connection, because its transcription runs in the cloud.</p>
+<h3 class="headline vs-q" id="can-claude-read-my-sokki-notes">Can Claude read my Sokki notes?</h3>
+<p><strong>Yes, if you let it.</strong> Sokki has a local, read-only MCP server for Claude Desktop, Claude Code, Codex and Cursor; setup connects each with one switch. Granola’s MCP server runs on Granola’s servers, Sokki’s on your computer. What a cloud assistant reads leaves your computer, and Sokki logs each read.</p>
+<p class="vs-group">Where Granola wins</p>
+<h3 class="headline vs-q" id="when-is-granola-the-better-choice">When is Granola the better choice?</h3>
+<p><strong>Phones, typed notes, teams.</strong> Granola records in-person meetings on iPhone and Android and starts from an Apple Watch; Sokki has no phone app yet. It merges the notes you type during a call with the transcript, and has templates. It has shared folders, CRM sync, SSO and SOC 2; Sokki has no team features.</p>
+<p class="vs-group">Moving over</p>
+<h3 class="headline vs-q" id="how-do-i-switch-from-granola-to-sokki">How do I switch from Granola to Sokki?</h3>
+<p><strong>Download, let setup pick a model, take your next call.</strong> Download it at <a href="/get/">sokki.org/get</a> (Mac or Windows, no account). Setup picks the speech model for your computer and downloads it once. Your Granola notes stay in Granola; Sokki can’t import them yet.</p>
+<h3 class="headline vs-q" id="who-makes-sokki">Who makes Sokki?</h3>
+<p><strong>One developer, in the open.</strong> Sokki is made by Robin, an independent developer, on top of the open-source dictation app <a href="https://github.com/cjpais/Handy">Handy</a>, after a paid dictation app put a free, open model behind a paywall. Every change is public on GitHub and in the <a href="/changelog/">changelog</a>.</p><blockquote class="vs-quote">“Superwhisper told me I’m out of dictation words on my current plan. For an open-source model that runs on my own Mac. So I built Sokki.”<br><span>Robin, who made Sokki</span></blockquote>
+
+<div class="vs-end">
+<h2 class="title">Try it on your next call.</h2>
+<div class="buttons">
+<a class="btn primary" href="/get/">Get Sokki, free</a>
+<a class="btn" href="https://github.com/feynnon/sokki">See the code on GitHub</a>
+</div>
+<p class="caption">Mac (macOS 14.2 or later) and Windows 10 or 11 (beta). 50 MB, plus the models once.</p>
+</div>
+
+<h2 class="title">More comparisons</h2>
+<div class="flows vs-more">
+<a class="card flow" href="/vs/otter/"><h3>Sokki vs Otter</h3><p>Meeting notes. Otter caps the free plan at 300 minutes a month and trains its AI on de-identified recordings.</p></a>
+<a class="card flow" href="/vs/superwhisper/"><h3>Sokki vs Superwhisper</h3><p>Dictation and meetings. Superwhisper keeps Parakeet, system audio and meetings in Pro.</p></a>
+<a class="card flow" href="/vs/wispr-flow/"><h3>Sokki vs Wispr Flow</h3><p>Dictation in any app. Wispr Flow transcribes in the cloud and limits free words per week.</p></a>
+</div>
+<p class="caption">All of them in one table: <a href="/facts/#compared">Sokki facts</a> · <a href="/vs/">all comparisons</a>.</p>
+</section>
+</main>
+
+<footer class="footer">
+<div class="wrap">
+<span>Sokki (速記): Japanese for shorthand. Built on <a href="https://github.com/cjpais/Handy">Handy</a>.</span>
+<nav aria-label="Footer"><a href="/facts/">Facts</a><a href="/vs/">Compare</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy</a><a href="/changelog/">Changelog</a><a href="mailto:hello@sokki.org">hello@sokki.org</a><a href="/impressum/">Impressum</a></nav>
+</div>
+</footer>
+<img src="/px" alt="" width="1" height="1" class="px">
+</body>
+</html>

@@ -227,3 +227,42 @@ img, svg { display: block; }
 .links a.btn.star { display: inline-flex; white-space: nowrap; gap: 7px; padding: 7px 13px; margin: 0; font-size: 14px; color: var(--ink); }
 .links a.btn.star svg { color: var(--ink-2); }
 @media (max-width: 420px) { .links { gap: 16px; } .links a.btn.star { gap: 6px; padding: 6px 10px; font-size: 13px; } }
+
+/* Comparison pages, /vs/ (proposal 14.12.2026, docs/research/comparison-pages-2026-12.md). */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.vs .eyebrow a { color: inherit; }
+.vs-sign { margin: 12px 0 0; font-size: 15px; color: var(--ink-3); }
+.vs-sign::before { content: "– "; }
+.vs-short { margin-top: 56px; padding: 24px 28px; }
+.vs-short ul { margin: 0; padding-left: 20px; }
+.vs-short li { margin: 8px 0 0; }
+.vs-k { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.vs-table { width: 100%; margin-top: 32px; border-collapse: collapse; font-size: 15px; line-height: 1.45; }
+.vs-table th, .vs-table td { padding: 14px 16px 14px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.vs-table thead th { padding-top: 0; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.vs-table thead th:nth-child(2) { color: var(--ink); }
+.vs-table tbody th { width: 28%; font-weight: 500; color: var(--ink); }
+.vs-table td { width: 36%; color: var(--ink-2); }
+.vs-table td.us { color: var(--ink); }
+.vs-q { margin-top: 40px; }
+.vs-quote { margin: 20px 0 0; padding: 4px 0 4px 20px; border-left: 2px solid var(--accent); font-size: 19px; line-height: 1.45; color: var(--ink); }
+.vs-quote span { display: block; margin-top: 8px; font-size: 14px; color: var(--ink-3); }
+.vs-table td b { font-weight: 600; color: var(--ink); }
+.vs-group { margin: 64px 0 -16px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent, #8ab4ff); }
+.vs-q + p strong { color: var(--ink); }
+.vs-q + p { margin-top: 8px; }
+.vs-steps { padding-left: 22px; }
+.vs-steps li { margin: 10px 0 0; }
+.vs-end { margin-top: 96px; padding-top: 48px; border-top: 1px solid var(--line); }
+.vs-end .title { margin: 0 0 24px; }
+.vs .sign { margin-top: 40px; color: var(--ink); }
+.vs-hub, .vs-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 40px; }
+.vs-more { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 32px; }
+.vs-hub .flow p, .vs-more .flow p { max-width: none; }
+.vs .flows .flow p { max-width: none; }
+@media (max-width: 700px) {
+  .vs-hub, .vs-more { grid-template-columns: minmax(0, 1fr); }
+  .vs-table { font-size: 14px; }
+  .vs-table th, .vs-table td { padding-right: 10px; }
+  .vs-table tbody th { width: 30%; }
+}

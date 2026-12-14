@@ -34,6 +34,7 @@ Facts as of release 0.2.156 (12 Dec 2026). Everything below describes the curren
 - [Privacy](https://sokki.org/privacy/): every network request Sokki makes
 - `sokki docs privacy`: on a computer with Sokki, what leaves that computer and what is kept where, how long and how to delete it, for its current settings; `sokki docs source`: Sokki's open-source code of that very version and which file does what; `sokki docs` lists the other topics (files, models, settings, cli, hooks)
 - [Known issues](https://github.com/feynnon/sokki/blob/main/KNOWN_ISSUES.md)
+- Comparisons, each with where the other app is better: [Sokki vs Granola](https://sokki.org/vs/granola/), [vs Otter](https://sokki.org/vs/otter/), [vs Superwhisper](https://sokki.org/vs/superwhisper/), [vs Wispr Flow](https://sokki.org/vs/wispr-flow/)
 
 ## Optional
 
