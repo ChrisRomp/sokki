@@ -235,6 +235,8 @@ friends. Promises: `scripts/check-website-facts.ts` and the week's
 |---|---|---|---|---|---|---|---|
 | 9 Dec | meetings 47357d8 (0.2.140+) | Claude Code (preselected: signed in on this Mac) | 30.0 s | 86.9 s | 0 / 264 | 0 / 307 | 267 s (Claude Code, 11.7 s) |
 | 9 Dec | same | Gemma, picked (`NOTES=gemma`) | 37.6 s (one more click) | 93.5 s | 0 / 264 | 0 / 307 | 620 s: Gemma on disk ~8 min after it started (it waits 56 s for the speech model), then 1 min waiting for memory (pressure 1), summary 14.4 s |
+| 14 Dec | meetings 59bbab6 (0.2.156+) | Claude Code (preselected) | 30.4 s | **238.7 s (fails < 3 min)** | 0 / 264 | 0 / 307 | 416 s (Claude Code, 6.2 s) |
+| 14 Dec | same | Gemma, picked (`NOTES=gemma`), memory pressure 2, so without `WAIT_SUMMARY` | 31.0 s | **203.5 s (fails)** | 0 / 264 | 0 / 307 | not waited for |
 
 - First time the whole Gemma path reached its summary in one run (on
   4 Dec it never came within 30 min: memory pressure 2).
@@ -250,3 +252,21 @@ friends. Promises: `scripts/check-website-facts.ts` and the week's
 - Website: 13 of 13 claims match the defaults; the week's changed default
   (chat notice off, 7 Dec) and the Intel build are on the site.
 - Playwright (setup, summary-wait, meeting-setup, main-window): 73 passed.
+
+14 Dec:
+
+- First dictation over 3 min on both paths. Since 10 Dec setup recommends
+  Cohere Transcribe 2 (2.3 GB) on Apple Silicon with 16 GB or more
+  (`docs/research/machine-model-choice-2026-12.md`, Robin's call) instead
+  of Parakeet (740 MB); its download took 172 s and 200 s here, before
+  that the dictation waits on Try it. Asked Robin (KNOWN_ISSUES FR10).
+- "Alles bereit" says "Sokki ist jetzt in der Menüleiste" and draws a
+  menu bar menu, but on the Mac `show_tray_icon` is off by default: there
+  is no menu bar icon to find (text since 4 Dec, FR11). Asked Robin.
+- Still open: "Three permissions" over four rows (asked 9 Dec).
+- Harness: 3 of 5 runs lost to FR5 (no window for Accessibility) or the
+  lid closing mid-download (clamshell sleep 08:07); not Sokki.
+- Website: 13 of 13 claims match; the week's changed defaults (Windows
+  tray icon, Windows "Keep what I write" off, 500 ms clipboard on
+  Windows, own meeting clips 30 days) contradict nothing on the site.
+- Playwright (setup, summary-wait, meeting-setup, main-window): 79 passed.

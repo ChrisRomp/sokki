@@ -1069,18 +1069,18 @@
     "micPermissionDeniedTitle": "Mikrofonzugriff verweigert",
     "micPermissionDenied": {
       "generic": "Der Mikrofonzugriff wurde vom Betriebssystem verweigert. Bitte erteile die Mikrofonberechtigung in deinen Systemeinstellungen.",
-      "windows": "Aktiviere den Mikrofonzugriff unter Einstellungen → Datenschutz und Sicherheit → Mikrofon (einschließlich Desktop-App-Zugriff).",
-      "macos": "Erteile den Mikrofonzugriff in Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon.",
+      "windows": "Sokki darf das Mikrofon nicht nutzen. Erlaube es auch Desktop-Apps.",
+      "macos": "Sokki darf das Mikrofon nicht nutzen.",
       "linux": "Erteile den Mikrofonzugriff in den Sound- oder Datenschutzeinstellungen deines Systems."
     },
     "noInputDeviceTitle": "Kein Mikrofon gefunden",
     "noInputDevice": "Es wurde kein Audio-Eingabegerät erkannt. Bitte schließe ein Mikrofon oder Headset an und versuche es erneut.",
     "microphoneSilentTitle": "Mikrofon ist stumm",
-    "microphoneSilent": "Dein Mikrofon hat nur Stille geliefert. Prüfe, ob es stummgeschaltet ist, oder wähle unter Einstellungen ein anderes Mikrofon.",
+    "microphoneSilent": "Dein Mikrofon hat nur Stille geliefert. Prüfe, ob es stummgeschaltet ist, oder wähle ein anderes.",
     "recordingFailedTitle": "Aufnahmestart fehlgeschlagen",
     "modelLoadFailed": "Sokki konnte dieses Modell nicht laden. Versuche es erneut oder wähle ein anderes.",
     "modelLoadFailedTitle": "Modell konnte nicht geladen werden",
-    "noModelSelected": "Lade ein Modell herunter oder wähle eines unter Einstellungen > Modelle.",
+    "noModelSelected": "Lade zuerst ein Modell herunter oder wähle eins.",
     "noModelSelectedTitle": "Kein Modell ausgewählt",
     "modelDownloadFailed": "Download fehlgeschlagen",
     "pasteFailedTitle": "Text konnte nicht eingefügt werden",
@@ -1096,7 +1096,7 @@
     "fileTranscriptionFailedTitle": "Dateitranskription fehlgeschlagen",
     "transcriptionFailedTitle": "Transkription fehlgeschlagen",
     "meetingStartFailedTitle": "Meeting-Aufnahme nicht gestartet",
-    "meetingStartFailed": "Sokki braucht Zugriff aufs Mikrofon. Erlaube ihn unter Systemeinstellungen > Datenschutz & Sicherheit.",
+    "meetingStartFailed": "Sokki braucht Zugriff aufs Mikrofon.",
     "meetingStopFailedTitle": "Meeting-Aufnahme nicht gespeichert",
     "meetingStopFailed": "Die Aufnahme wurde beendet, konnte aber nicht zur Verarbeitung gespeichert werden.",
     "hookFailedTitle": "Hook fehlgeschlagen",
@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Die Zusammenfassung eines Meetings wartet auf freien Speicher. Öffne das Meeting, um es jetzt zu versuchen oder sie mit Claude Code oder Codex zu schreiben.",
     "screenNotRecordedTitle": "Bildschirm nicht aufgenommen",
     "screenNotRecordedNotAllowed": "Sokki darf den Bildschirm noch nicht aufnehmen. Das Meeting läuft ohne ihn.",
-    "screenNotRecorded": "Das Meeting läuft ohne den Bildschirm."
+    "screenNotRecorded": "Das Meeting läuft ohne den Bildschirm.",
+    "notesNotSentTitle": "Notizen nicht gesendet",
+    "slackNotPostedTitle": "Notizen nicht in Slack",
+    "notesNotSentGmail": "Gmail ist abgemeldet. Melde dich neu an, dann sendet Sokki sie.",
+    "notesNotSentMail": "Sokki darf Mail nicht steuern. Erlaube es, dann sende noch einmal.",
+    "notesNotSentCalendar": "Sokki darf den Kalender nicht lesen. Erlaube es, dann sende noch einmal.",
+    "slackNotPosted": "Slack ist abgemeldet. Melde dich neu an, dann postet Sokki sie."
   },
   "notices": {
     "errorOne": "{{n}} Fehler",
@@ -1454,7 +1460,11 @@
       "keep": "Weiter aufnehmen",
       "stop": "Beenden",
       "chatTitle": "Du nimmst auf",
-      "chatPost": "Im Chat Bescheid geben"
+      "chatPost": "Im Chat Bescheid geben",
+      "fixGmailTitle": "Notizen nicht gesendet",
+      "fixGmailHint": "Gmail ist abgemeldet",
+      "fixSlackTitle": "Notizen nicht in Slack",
+      "fixSlackHint": "Slack ist abgemeldet"
     },
     "group": {
       "today": "Heute",
@@ -1503,7 +1513,7 @@
       "title": "Notizen per Mail",
       "auto": "Nach jedem Meeting an alle senden",
       "autoHint": "Zusammenfassung und Aufgaben an alle, die dabei waren.",
-      "noCalendar": "Sokki darf deinen Kalender nicht lesen: Systemeinstellungen › Datenschutz › Kalender.",
+      "noCalendar": "Sokki darf deinen Kalender nicht lesen.",
       "noCalendarWindows": "Sokki braucht einen Kalender, um zu wissen, wer im Meeting war: das klassische Outlook oder Google Kalender.",
       "objections": "Keine Mails an",
       "remove": "Entfernen",
@@ -1520,7 +1530,7 @@
       "problem": {
         "no_summary": "Noch keine Zusammenfassung.",
         "calendar_not_asked": "Beim ersten Senden fragt Sokki nach deinem Kalender.",
-        "calendar_denied": "Sokki darf den Kalender nicht lesen. Erlaube es unter Systemeinstellungen › Datenschutz & Sicherheit › Kalender.",
+        "calendar_denied": "Sokki darf den Kalender nicht lesen.",
         "no_event": "Kein Kalendertermin zu diesem Meeting.",
         "no_recipients": "Im Termin steht niemand außer dir.",
         "no_people": "Noch hat niemand, der gesprochen hat, Namen und Adresse. Benenne die Sprecher."
@@ -1886,7 +1896,7 @@
     "message": {
       "later": "Später",
       "ok": "OK",
-      "modelFailed": "{{name}} konnte nicht geladen werden. Versuch es unter Einstellungen › Modelle noch einmal."
+      "modelFailed": "{{name}} konnte nicht geladen werden."
     },
     "developer": {
       "title": "Entwicklermodus",
@@ -2299,7 +2309,8 @@
     "inTerminal": "Im Terminal:",
     "hookFile": "So steht er in {{file}}",
     "lastRun": "zuletzt: {{when}}",
-    "log": "Protokoll"
+    "log": "Protokoll",
+    "reviewOnTasks": "{{count}} prüfen › Aufgaben"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki fehlt in der Liste?",
     "notListedHow": "Unter der Liste auf „+“ klicken und Sokki in „Programme“ wählen. Oder Sokki aus dem Finder in die Liste ziehen.",
     "reveal": "Sokki im Finder zeigen"
+  },
+  "fix": {
+    "reconnectGmail": "Gmail verbinden",
+    "reconnectSlack": "Slack verbinden",
+    "reconnectGoogle": "Google verbinden",
+    "openSystemSettings": "Systemeinstellungen öffnen",
+    "openWindowsSettings": "Windows-Einstellungen öffnen",
+    "waiting": "Warte auf die Anmeldung …",
+    "failed": "Die Anmeldung hat nicht geklappt",
+    "openModels": "Modelle öffnen",
+    "openSound": "Mikrofon wählen",
+    "openSettings": "Einstellungen öffnen"
+  },
+  "tasks": {
+    "title": "Aufgaben",
+    "subtitle": "Aus allen Meetings, die neuesten oben.",
+    "filter": {
+      "open": "Offen",
+      "all": "Alle",
+      "done": "Erledigt"
+    },
+    "none": "Keine offenen Aufgaben. Sobald ein Meeting eine nennt, steht sie hier.",
+    "noneDone": "Noch nichts abgehakt.",
+    "untitled": "Meeting",
+    "openNote": "Notiz",
+    "me": "Ich",
+    "jump": "Transkript an dieser Stelle öffnen",
+    "handOff": "Erledigen lassen",
+    "prepareWith": "Mit {{agent}} vorbereiten",
+    "prepareWithSub": "Läuft im Hintergrund, du prüfst hier, bevor etwas rausgeht",
+    "running": "{{agent}} ist dran …",
+    "handOffFailed": "Der Agent konnte die Aufgabe nicht vorbereiten",
+    "prepared": "Vorbereitet von {{agent}} · wartet auf dich",
+    "standard": {
+      "label": "Neue Aufgaben:",
+      "nothing": "Nichts tun",
+      "prepareWith": "Mit {{agent}} vorbereiten",
+      "question": "Was soll mit neuen Aufgaben passieren?",
+      "nothingSub": "Du hakst sie selbst ab · Standard",
+      "prepareSub": "Läuft nach jedem Meeting im Hintergrund, du prüfst hier vor dem Senden · {{cmd}}",
+      "notInstalled": "Auf diesem Mac nicht installiert",
+      "footnote": "Nur deine eigenen Aufgaben. „Erledigen lassen“ an einer einzelnen Aufgabe geht immer. Derselbe Schalter wie Workflows › Aufgaben abarbeiten lassen."
+    }
   }
 }

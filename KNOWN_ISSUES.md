@@ -74,6 +74,7 @@ Test set: 15 of Robin's dictations with his own ideal corrections (texts private
 | C15 | Cleanup at the stop could wait up to 20 s when many words were left (2.12.: 304 words in 5 steps of 4–5 s) | – | fixed 2.12.: hard deadline 3 s after the transcript (`STOP_DEADLINE`); then what is cleaned plus the raw rest goes in, so the last part of a long dictation may stay raw |
 | C16 | "Mit Claude aufräumen" (3.12.): the dictation's text goes to Anthropic; each dictation makes ~5–15 requests on the person's plan (terms: "ordinary, individual usage", `cli-llm-provider-2026-11.md`). Sonnet's last step took 2.4–3.8 s in the app (API time varies), so the 3 s deadline sometimes leaves the last paragraph raw. No notice yet when Claude fails and Gemma takes over (log only) | – | a last step of 90+ words now goes out in parallel parts (3.12.); below that one request is as fast. Open: a notice when Claude falls back; parts that finished before the 3 s deadline don't count yet (a 317-word rest: four of five parts done at 2.5 s, the fifth at 3.07 s, nothing cleaned went in) |
 | C17 | Instant paste in fields Sokki can't read (T3 Code, 3.12.): the end is swapped with Shift+Left and paste, without reading the field. Skipped after any key or mouse click since the paste, another app in front, or a line break in the part to replace (then the raw end stays; the history has the cleaned text). Not checked in a real field yet: night test `scripts/night/test-blind-paste.sh` | – | run the night test; watch the log for "edited the end" / "left the draft" |
+| C18 | The cleanup sometimes puts a numbered list on one line ("1. … 2. … 3. …") instead of one item per line (13.12. night run 7: 3 of 4 dictations of the same test WAV; run 5: all 4 had 7 lines) | `docs/research/terminal-dictation-2026-12.md`, runs 5–7 | Not followed up yet. Check whether the line breaks are lost in the model output or in the paste path, then measure on the dictation test set |
 | D-SLOW | The second transcription in the app ran 5× real time instead of 35–50× (2.12., 20:17–20:31: decoder 13–45 ms per step instead of 1–2 ms) | 147 s of audio: 28 s | fixed 3.12.: the cause was the decoder's 8 CPU threads meeting at a barrier every step while the cores were busy; on the GPU the session now uses 1 thread, and a dictation keeps its chunks instead of a second run. 2 minutes: 0.4 s idle and with all cores busy (was 2–6 s and 16–33 s) (`docs/research/dictation-2s-2026-12.md`) |
 | D-ACC | A dictation's text now comes from ~15 s chunks instead of one run over the whole recording: 0.2–1.0 points more words differ from two reference models (34 real dictations, 3.12.). The price of ≤ 2 s; files and "Transcribe again" still run whole | – | if a real case shows a word lost at a chunk cut, look at the cut (pause) and the chunk lengths (`ChunkSizes::DICTATION`) |
 
@@ -376,6 +377,28 @@ Chrome (posted in 2.1 s; "stop" → same).
   through Google's or Microsoft's redirect: the same company that already
   holds the mail.
 
+## Fix it in place (2026-12-14, docs/design/fix-in-place.md)
+
+- Tested end to end only with a made-up Gmail (`SOKKI_TEST_GMAIL=expired`,
+  `scripts/night/test-gmail-reconnect.sh`, window open and closed); a real
+  expired Google token has not been re-signed through the row yet.
+- Slack's "signed out" (notice, row "Slack verbinden", the huddle notes
+  posted again after the sign-in) has no end-to-end test: Sokki has no
+  made-up Slack. Huddles waiting for Slack's sign-in are remembered only
+  until Sokki quits.
+- The row top right on Windows is the same window as the call question
+  (`meeting/prompt.rs`), not measured on a Windows PC for this row.
+- One click can't flip a macOS permission: the button opens the exact pane
+  (Microphone, Screen & System Audio Recording, Calendars, Automation), the
+  switch stays the person's; the notice stays until the next try works.
+- Linux has no pane to open for the microphone; the text keeps the path.
+- Workflows' approved mails (`mail::send_prepared`) show an expired Gmail
+  as the click's error, without the button.
+- The send button's hint "Sokki darf den Kalender nicht lesen." on a
+  meeting has no button of its own; Settings › Meetings › Mail has it.
+- Translations other than English and German keep the old texts that
+  name the settings path for the microphone and models.
+
 ## Notes into the Slack huddle's thread (2026-11-24)
 
 - Tried against a real huddle on 2026-11-24 (alone in a private test
@@ -503,6 +526,8 @@ Measured on Robin's writing (47k words, `mobile/keyboard/tools/robin_eval.py`, 2
 
 | # | Problem | Example | Fix idea |
 |---|---|---|---|
+| FR11 | Setup's last screen "Alles bereit" / "All set" says Sokki is in the menu bar now and draws a menu bar menu, but on the Mac the menu bar icon is off by default (`default_show_tray_icon`): there is nothing to find | `tests/setup.spec.ts` all-set-de, 14 Dec | text and picture without the menu bar, or the icon on by default (Robin decides) |
+| FR10 | First dictation after opening takes 200–240 s on a 16 GB+ Apple Silicon Mac (pass: < 3 min): setup recommends Cohere Transcribe 2 there (2.3 GB, since 10 Dec), and Try it waits for its download | `scripts/test-first-run.sh`, 14 Dec: model on disk 172 s / 200 s after Download | Try it with Parakeet (740 MB) while Cohere downloads, or accept the wait (Robin decides) |
 | FR9 | The speed words on the model cards come from the catalog's Ryzen 7 4750U laptop (Vulkan iGPU, or its CPU) on every computer: on an M1 Pro, Cohere Transcribe 2 reads "Mittel, Wörter erscheinen nach kurzer Wartezeit" (catalog 9.4×, ~3 s for 30 s) though it does 31× there (0.5 s after a 15 s dictation, `docs/research/transcription-quality-2026-12.md`) | `tests/setup.spec.ts` "speech model by machine", 10 Dec | an Apple Silicon factor once base M1/M2 chips are measured too (only the M1 Pro is) |
 | FR8 | Setup's speech model cards: the column heads run into each other where the word for speed or size is long ("GESCHWINDIGKEIT" over "EN"; also ca "VELOCITAT", da "HASTIGHED"/"STØRRELSE", it "DIMENSIONE", id "KECEPATAN", pt "VELOCIDADE"), and "Geschwindigkeit" ran into the speed bars on the selected card | `tests/setup.spec.ts` screenshots, 10 Dec | German fixed 10 Dec: its own short head "Tempo" (`modelTable.speedCode`), the selected card's label column fits its word; the other languages need short heads too |
 | FR7 | Downloads of the notes model and the search model were cut off 5 s in by the sokki.org counting link's timeout | 6 of 6 tries on 4 Dec | fixed 4 Dec (`llm.rs download_file`): sokki.org only gives the redirect |
@@ -795,5 +820,5 @@ Measured on Robin's writing (47k words, `mobile/keyboard/tools/robin_eval.py`, 2
 | N1 | Night tests that need the front window can't run: the Mac locks 5 min after the display sleeps (display sleep 10 min), so an idle Mac at night is a locked Mac | 4 Dec, 00:30–03:00: the terminal dictation test found the screen locked; no window opened, AppleEvents to Terminal and iTerm2 timed out | the test holds the display awake (`caffeinate -d`) once it sees an unlocked screen; it needs Robin to leave the Mac unlocked when he stops working |
 | N2 | The lock check of the night tests read a locked screen as unlocked: `ioreg -n Root` doesn't show `CGSSessionScreenIsLocked` on macOS 26 | 4 Dec: locked screen, check said unlocked | fixed: `scripts/night/screen_locked.swift` (CGSessionCopyCurrentDictionary) in all night tests |
 | N3 | An agent may not send AppleEvents to Terminal at night: macOS can't show the "control Terminal" prompt on a locked screen and recorded "denied" for T3 Code → Terminal | 4 Dec 02:32, TCC: T3 Code → com.apple.Terminal = denied | the terminal test opens `.command` files instead (no AppleEvents); other scripts that `tell application "Terminal"` need Robin's OK in Privacy & Security → Automation |
-| N4 | Dictating into Terminal.app (and Claude Code in it) put the raw text and the cleaned text into the line: the instant paste ran there, because Terminal's scrollback reads as a text field | 12 Dec night test: 197 + 168 chars in one line, nothing ran | fixed 12 Dec: terminals and code editors are checked before the readable check (`instant_paste::terminal_or_code`); retest in the next night run |
+| N4 | Dictating into Terminal.app (and Claude Code in it) put the raw text and the cleaned text into the line: the instant paste ran there, because Terminal's scrollback reads as a text field | 12 Dec night test: 197 + 168 chars in one line, nothing ran | fixed 12 Dec: terminals and code editors are checked before the readable check (`instant_paste::terminal_or_code`). Run 7 (13 Dec) confirmed the decision ("not here" in Terminal.app and Claude Code), but pasted nothing (test used the wrong variable, fixed); full retest in run 8 |
 | N5 | The terminal night test couldn't drive iTerm2: iTerm2 opened, but the test's `.command` file didn't run | 12 Dec, run 5 | find what iTerm2 shows on first open (a dialog?) on a backstage display; until then iTerm2 is unmeasured |

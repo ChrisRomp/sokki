@@ -2,7 +2,14 @@ import { platform } from "@tauri-apps/plugin-os";
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { useTranslation } from "react-i18next";
-import { MessageSquare, Mic, Monitor, Settings, Video } from "lucide-react";
+import {
+  MessageSquare,
+  Mic,
+  Monitor,
+  RefreshCw,
+  Settings,
+  Video,
+} from "lucide-react";
 import "@/i18n";
 import { listen } from "@tauri-apps/api/event";
 import { commands } from "@/bindings";
@@ -17,7 +24,8 @@ const kind =
   kindParam === "ended" ||
   kindParam === "auto" ||
   kindParam === "reminder" ||
-  kindParam === "chat"
+  kindParam === "chat" ||
+  kindParam === "fix"
     ? kindParam
     : "started";
 const app = params.get("app") ?? "";
@@ -139,6 +147,8 @@ const Page: React.FC = () => {
     <Reminder />
   ) : kind === "chat" ? (
     <ChatRow />
+  ) : kind === "fix" ? (
+    <FixRow />
   ) : (
     <CallRow />
   );
@@ -616,6 +626,70 @@ const ChatRow: React.FC = () => {
           {t("meetings.prompt.chatPost")}
         </button>
         <Countdown left={left} total={secs} />
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Something Sokki did by itself failed, and one click fixes it
+ * (docs/design/fix-in-place.md; canvas "Offen · Abmeldung beheben", A;
+ * Robin 2026-12-14: "open a popup and pull the user's attentions to this.
+ * within that message: A link / button that will set this up again").
+ * "Notizen nicht gesendet" over "Gmail ist abgemeldet", one button that
+ * starts the sign-in at once ("fix"), the X ("close"). No bar: it stays
+ * until it's answered; afterwards Sokki sends the notes by itself.
+ */
+const FixRow: React.FC = () => {
+  const { t } = useTranslation();
+  usePointerAreas();
+  const [hover, hoverProps] = useHover();
+  const what = params.get("what");
+  const [title, hint, button] =
+    what === "slack_notes"
+      ? [
+          t("meetings.prompt.fixSlackTitle"),
+          t("meetings.prompt.fixSlackHint"),
+          t("fix.reconnectSlack"),
+        ]
+      : [
+          t("meetings.prompt.fixGmailTitle"),
+          t("meetings.prompt.fixGmailHint"),
+          t("fix.reconnectGmail"),
+        ];
+  return (
+    <div className="reminder-stage">
+      <div
+        className={`reminder-row${hover ? " is-hover" : ""}`}
+        role="alertdialog"
+        aria-labelledby="prompt-title"
+        aria-describedby="prompt-hint"
+        {...hoverProps}
+      >
+        <CloseX
+          label={t("meetings.prompt.close")}
+          onClick={() => answer("close")}
+        />
+        <span className="auto-icon" aria-hidden>
+          <SokkiAppIcon size={28} />
+        </span>
+        <span className="reminder-text">
+          <By />
+          <span className="reminder-time" id="prompt-title">
+            {title}
+          </span>
+          <span className="reminder-title" id="prompt-hint">
+            {hint}
+          </span>
+        </span>
+        <button
+          type="button"
+          className="reminder-go solo"
+          onClick={() => answer("fix")}
+        >
+          <RefreshCw width={14} height={14} aria-hidden />
+          {button}
+        </button>
       </div>
     </div>
   );

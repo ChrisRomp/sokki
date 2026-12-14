@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Bir toplantının özeti boş bellek bekliyor. Şimdi denemek ya da Claude Code veya Codex ile yazmak için toplantıyı açın.",
     "screenNotRecordedTitle": "Ekran kaydedilmedi",
     "screenNotRecordedNotAllowed": "Sokki henüz ekranı kaydedemiyor. Toplantı ekransız kaydediliyor.",
-    "screenNotRecorded": "Toplantı ekransız kaydediliyor."
+    "screenNotRecorded": "Toplantı ekransız kaydediliyor.",
+    "notesNotSentTitle": "Notlar gönderilmedi",
+    "slackNotPostedTitle": "Notlar Slack'e gönderilmedi",
+    "notesNotSentGmail": "Gmail oturumu kapandı. Yeniden giriş yapın, Sokki gönderir.",
+    "notesNotSentMail": "Sokki Mail'i kontrol edemiyor. İzin verin, sonra yeniden gönderin.",
+    "notesNotSentCalendar": "Sokki takvimi okuyamıyor. İzin verin, sonra yeniden gönderin.",
+    "slackNotPosted": "Slack oturumu kapandı. Yeniden giriş yapın, Sokki paylaşır."
   },
   "notices": {
     "errorOne": "{{n}} hata",
@@ -1454,7 +1460,11 @@
       "keep": "Kayda devam et",
       "stop": "Durdur",
       "chatTitle": "Kayıt yapıyorsun",
-      "chatPost": "Sohbete gönder"
+      "chatPost": "Sohbete gönder",
+      "fixGmailTitle": "Notlar gönderilmedi",
+      "fixGmailHint": "Gmail oturumu kapandı",
+      "fixSlackTitle": "Notlar Slack'te değil",
+      "fixSlackHint": "Slack oturumu kapandı"
     },
     "group": {
       "today": "Bugün",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki listede yok mu?",
     "notListedHow": "Listenin altındaki “+”ya tıklayın ve Uygulamalar’dan Sokki’yi seçin. Ya da Sokki’yi Finder’dan listeye sürükleyin.",
     "reveal": "Sokki’yi Finder’da göster"
+  },
+  "fix": {
+    "reconnectGmail": "Gmail'i yeniden bağla",
+    "reconnectSlack": "Slack'i yeniden bağla",
+    "reconnectGoogle": "Google'ı yeniden bağla",
+    "openSystemSettings": "Sistem Ayarları'nı aç",
+    "openWindowsSettings": "Windows Ayarları'nı aç",
+    "waiting": "Giriş bekleniyor…",
+    "failed": "Giriş başarısız oldu",
+    "openModels": "Modelleri aç",
+    "openSound": "Mikrofon seç",
+    "openSettings": "Ayarları aç"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

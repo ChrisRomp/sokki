@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "एउटा मिटिङको सारांश खाली मेमोरी पर्खिरहेको छ। अहिले प्रयास गर्न वा Claude Code वा Codex बाट लेख्न मिटिङ खोल्नुहोस्।",
     "screenNotRecordedTitle": "स्क्रिन रेकर्ड भएन",
     "screenNotRecordedNotAllowed": "Sokki लाई अझै स्क्रिन रेकर्ड गर्ने अनुमति छैन। मिटिङ स्क्रिनबिना रेकर्ड हुँदैछ।",
-    "screenNotRecorded": "बैठक स्क्रिनबिना रेकर्ड हुँदैछ।"
+    "screenNotRecorded": "बैठक स्क्रिनबिना रेकर्ड हुँदैछ।",
+    "notesNotSentTitle": "नोटहरू पठाइएनन्",
+    "slackNotPostedTitle": "नोटहरू Slack मा पोस्ट भएनन्",
+    "notesNotSentGmail": "Gmail बाट साइन आउट भयो। फेरि साइन इन गर्नुहोस्, Sokki ले पठाउँछ।",
+    "notesNotSentMail": "Sokki लाई Mail चलाउन अनुमति छैन। अनुमति दिनुहोस्, फेरि पठाउनुहोस्।",
+    "notesNotSentCalendar": "Sokki लाई क्यालेन्डर पढ्न अनुमति छैन। अनुमति दिनुहोस्, फेरि पठाउनुहोस्।",
+    "slackNotPosted": "Slack बाट साइन आउट भयो। फेरि साइन इन गर्नुहोस्, Sokki ले पोस्ट गर्छ।"
   },
   "notices": {
     "errorOne": "{{n}} त्रुटि",
@@ -1454,7 +1460,11 @@
       "keep": "रेकर्डिङ जारी राख्नुहोस्",
       "stop": "रोक्नुहोस्",
       "chatTitle": "तपाईं रेकर्ड गर्दै हुनुहुन्छ",
-      "chatPost": "च्याटमा पोस्ट गर्नुहोस्"
+      "chatPost": "च्याटमा पोस्ट गर्नुहोस्",
+      "fixGmailTitle": "नोटहरू पठाइएनन्",
+      "fixGmailHint": "Gmail साइन आउट छ",
+      "fixSlackTitle": "नोटहरू Slack मा छैनन्",
+      "fixSlackHint": "Slack साइन आउट छ"
     },
     "group": {
       "today": "आज",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "सूचीमा Sokki छैन?",
     "notListedHow": "सूचीमुनि “+” थिच्नुहोस् र एप्लिकेसनमा Sokki छान्नुहोस्। वा Finder बाट Sokki सूचीमा तान्नुहोस्।",
     "reveal": "Finder मा Sokki देखाउनुहोस्"
+  },
+  "fix": {
+    "reconnectGmail": "Gmail फेरि जोड्नुहोस्",
+    "reconnectSlack": "Slack फेरि जोड्नुहोस्",
+    "reconnectGoogle": "Google फेरि जोड्नुहोस्",
+    "openSystemSettings": "सिस्टम सेटिङ खोल्नुहोस्",
+    "openWindowsSettings": "Windows सेटिङ खोल्नुहोस्",
+    "waiting": "साइन इन पर्खँदै…",
+    "failed": "साइन इन भएन",
+    "openModels": "मोडेलहरू खोल्नुहोस्",
+    "openSound": "माइक्रोफोन छान्नुहोस्",
+    "openSettings": "सेटिङ खोल्नुहोस्"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

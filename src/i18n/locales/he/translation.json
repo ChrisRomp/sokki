@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "סיכום של פגישה ממתין לזיכרון פנוי. פתחו את הפגישה כדי לנסות עכשיו או לכתוב אותו עם Claude Code או Codex.",
     "screenNotRecordedTitle": "המסך לא הוקלט",
     "screenNotRecordedNotAllowed": "ל‑Sokki עדיין אין הרשאה להקליט את המסך. הפגישה מוקלטת בלעדיו.",
-    "screenNotRecorded": "הפגישה מוקלטת בלי המסך."
+    "screenNotRecorded": "הפגישה מוקלטת בלי המסך.",
+    "notesNotSentTitle": "ההערות לא נשלחו",
+    "slackNotPostedTitle": "ההערות לא פורסמו ב-Slack",
+    "notesNotSentGmail": "Gmail התנתק. התחבר שוב ו-Sokki ישלח אותן.",
+    "notesNotSentMail": "ל-Sokki אסור לשלוט ב-Mail. אשר זאת ושלח שוב.",
+    "notesNotSentCalendar": "ל-Sokki אסור לקרוא את היומן. אשר זאת ושלח שוב.",
+    "slackNotPosted": "Slack התנתק. התחבר שוב ו-Sokki יפרסם אותן."
   },
   "notices": {
     "errorOne": "{{n}} שגיאה",
@@ -1454,7 +1460,11 @@
       "keep": "להמשיך להקליט",
       "stop": "עצירה",
       "chatTitle": "אתה מקליט",
-      "chatPost": "לפרסם בצ׳אט"
+      "chatPost": "לפרסם בצ׳אט",
+      "fixGmailTitle": "ההערות לא נשלחו",
+      "fixGmailHint": "Gmail התנתק",
+      "fixSlackTitle": "ההערות לא ב-Slack",
+      "fixSlackHint": "Slack התנתק"
     },
     "group": {
       "today": "היום",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "‏Sokki לא ברשימה?",
     "notListedHow": "ללחוץ על „+” מתחת לרשימה ולבחור את Sokki ביישומים. או לגרור את Sokki מ‑Finder לרשימה.",
     "reveal": "להציג את Sokki ב‑Finder"
+  },
+  "fix": {
+    "reconnectGmail": "חיבור מחדש ל-Gmail",
+    "reconnectSlack": "חיבור מחדש ל-Slack",
+    "reconnectGoogle": "חיבור מחדש ל-Google",
+    "openSystemSettings": "פתח את הגדרות המערכת",
+    "openWindowsSettings": "פתח את הגדרות Windows",
+    "waiting": "ממתין להתחברות…",
+    "failed": "ההתחברות לא הצליחה",
+    "openModels": "פתח מודלים",
+    "openSound": "בחר מיקרופון",
+    "openSettings": "פתח הגדרות"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

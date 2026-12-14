@@ -443,6 +443,7 @@ pub(crate) fn start_meeting_as(
         note_path: None,
         speakers: Vec::new(),
         warnings,
+        warning_fixes: Default::default(),
         summary_missing: None,
         audio_deleted: false,
         samples_until: None,
@@ -684,7 +685,7 @@ pub const MIC_PROBLEM: &str =
 /// The meeting card's line when system audio could not be recorded.
 pub fn system_audio_warning() -> String {
     format!(
-        "Only the microphone was recorded. To record calls too, allow System Audio Recording for {} in System Settings → Privacy & Security.",
+        "Only the microphone was recorded. To record calls too, allow system audio recording for {}.",
         crate::brand::app_name()
     )
 }
@@ -750,6 +751,7 @@ mod resume_tests {
             note_path: None,
             speakers: vec![],
             warnings: vec!["The app quit during this meeting; the recording ends there.".into()],
+            warning_fixes: Default::default(),
             summary_missing: None,
             audio_deleted: false,
             samples_until: None,

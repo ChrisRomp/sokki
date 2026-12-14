@@ -69,7 +69,7 @@ fn gate(app: &AppHandle) -> Gate {
 }
 
 /// What every hook finds in its environment, besides the event's own.
-fn env(app: &AppHandle) -> Vec<(String, String)> {
+pub(crate) fn env(app: &AppHandle) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let settings = crate::settings::get_settings(app);
     out.push((

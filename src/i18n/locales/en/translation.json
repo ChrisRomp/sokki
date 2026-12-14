@@ -1069,18 +1069,18 @@
     "micPermissionDeniedTitle": "Microphone Access Denied",
     "micPermissionDenied": {
       "generic": "Microphone access was denied by the operating system. Please grant microphone permission in your system settings.",
-      "windows": "Enable microphone access in Settings → Privacy & security → Microphone (including desktop app access).",
-      "macos": "Grant microphone access in System Settings → Privacy & Security → Microphone.",
+      "windows": "Sokki may not use the microphone. Allow desktop apps to use it too.",
+      "macos": "Sokki may not use the microphone.",
       "linux": "Grant microphone access in your system's sound or privacy settings."
     },
     "noInputDeviceTitle": "No Microphone Found",
     "noInputDevice": "No audio input device was detected. Please connect a microphone or headset and try again.",
     "microphoneSilentTitle": "Microphone Is Silent",
-    "microphoneSilent": "Your microphone sent only silence. Check that it isn't muted, or choose a different microphone in Settings.",
+    "microphoneSilent": "Your microphone sent only silence. Check that it isn't muted, or choose a different one.",
     "recordingFailedTitle": "Failed to Start Recording",
     "modelLoadFailed": "Sokki couldn't load this model. Try again or choose a different one.",
     "modelLoadFailedTitle": "Failed to Load Model",
-    "noModelSelected": "Download or select a model in Settings > Models.",
+    "noModelSelected": "Download or choose a model first.",
     "noModelSelectedTitle": "No Model Selected",
     "modelDownloadFailed": "Download failed",
     "pasteFailedTitle": "Failed to Paste Text",
@@ -1096,7 +1096,7 @@
     "fileTranscriptionFailedTitle": "File Transcription Failed",
     "transcriptionFailedTitle": "Transcription Failed",
     "meetingStartFailedTitle": "Meeting Recording Didn't Start",
-    "meetingStartFailed": "Sokki needs microphone access. Allow it in System Settings > Privacy & Security.",
+    "meetingStartFailed": "Sokki needs microphone access.",
     "meetingStopFailedTitle": "Meeting Recording Wasn't Saved",
     "meetingStopFailed": "The recording stopped, but it couldn't be saved for processing.",
     "hookFailedTitle": "Hook Failed",
@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "A meeting's summary is waiting for free memory. Open the meeting to try now, or write it with Claude Code or Codex.",
     "screenNotRecordedTitle": "Screen Not Recorded",
     "screenNotRecordedNotAllowed": "Sokki isn't allowed to record the screen yet. The meeting records without it.",
-    "screenNotRecorded": "The meeting records without the screen."
+    "screenNotRecorded": "The meeting records without the screen.",
+    "notesNotSentTitle": "Notes Not Sent",
+    "slackNotPostedTitle": "Notes Not Posted to Slack",
+    "notesNotSentGmail": "Gmail is signed out. Sign in again and Sokki sends them.",
+    "notesNotSentMail": "Sokki may not control Mail. Allow it, then send again.",
+    "notesNotSentCalendar": "Sokki may not read the calendar. Allow it, then send again.",
+    "slackNotPosted": "Slack is signed out. Sign in again and Sokki posts them."
   },
   "notices": {
     "errorOne": "{{n}} error",
@@ -1454,7 +1460,11 @@
       "keep": "Keep recording",
       "stop": "Stop",
       "chatTitle": "You're recording",
-      "chatPost": "Post it to the chat"
+      "chatPost": "Post it to the chat",
+      "fixGmailTitle": "Notes not sent",
+      "fixGmailHint": "Gmail is signed out",
+      "fixSlackTitle": "Notes not in Slack",
+      "fixSlackHint": "Slack is signed out"
     },
     "group": {
       "today": "Today",
@@ -1503,7 +1513,7 @@
       "title": "Notes by mail",
       "auto": "Send to everyone after each meeting",
       "autoHint": "Summary and action items to everyone who was there.",
-      "noCalendar": "Sokki can't read your calendar: System Settings › Privacy › Calendars.",
+      "noCalendar": "Sokki may not read your calendar.",
       "noCalendarWindows": "Sokki needs a calendar to know who was in the meeting: classic Outlook or Google Calendar.",
       "objections": "No mail to",
       "remove": "Remove",
@@ -1520,7 +1530,7 @@
       "problem": {
         "no_summary": "No summary yet.",
         "calendar_not_asked": "The first time you send, Sokki asks for your calendar.",
-        "calendar_denied": "Sokki may not read the calendar. Allow it in System Settings › Privacy & Security › Calendars.",
+        "calendar_denied": "Sokki may not read the calendar.",
         "no_event": "No calendar event for this meeting.",
         "no_recipients": "Nobody in the event but you.",
         "no_people": "Nobody who spoke has a name and an address yet. Name the speakers."
@@ -1886,7 +1896,7 @@
     "message": {
       "later": "Later",
       "ok": "OK",
-      "modelFailed": "Couldn't download {{name}}. Try again in Settings › Models."
+      "modelFailed": "Couldn't download {{name}}."
     },
     "developer": {
       "title": "Developer mode",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki isn't in the list?",
     "notListedHow": "Click “+” below the list and choose Sokki in Applications. Or drag Sokki from the Finder into the list.",
     "reveal": "Show Sokki in Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Reconnect Gmail",
+    "reconnectSlack": "Reconnect Slack",
+    "reconnectGoogle": "Reconnect Google",
+    "openSystemSettings": "Open System Settings",
+    "openWindowsSettings": "Open Windows Settings",
+    "waiting": "Waiting for the sign-in…",
+    "failed": "The sign-in didn't work",
+    "openModels": "Open Models",
+    "openSound": "Choose Microphone",
+    "openSettings": "Open Settings"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

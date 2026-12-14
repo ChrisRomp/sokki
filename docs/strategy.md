@@ -68,9 +68,9 @@ that come from the directories.
 
 Android keyboard, Play Store and phone cleanup · further autocorrect and
 word-learning rounds (unless from real feedback) · building the skills
-library and extending the coach · Windows port (research may finish) ·
-lawyer page, training, company tier, partner links · Linux, wake word,
-sync, journal, ranks.
+library and extending the coach · lawyer page, training, company tier,
+partner links · wake word, sync, journal, ranks. (Windows and Linux left
+this list on 10 and 12 Dec: see the decision log.)
 
 ## Revenue path (estimates, sources in the memo)
 
@@ -153,6 +153,16 @@ allowed when it shows real money.
   for each say plainly, with a source, what hurts. On summaries: open
   models keep getting better and local summaries will catch up; today a
   Claude or ChatGPT plan is simply the nicer, more practical way.
+- 10 Dec 2026, Robin: build Sokki for Windows up to feature parity,
+  meetings included ("Bau bis zur Feature parity und teste alles durch"),
+  then make it public on sokki.org (public since 12 Dec). Linux (Omarchy)
+  follows: built and tested on Omarchy 4.6.1, published once Robin says
+  "Linux veröffentlichen".
+- 14 Dec 2026, weekly review: the first launch week brought about 1,400
+  page views (Product Hunt 81, LinkedIn 55, Hacker News 0: Show HN is
+  blocked for a new account), 7 stars, 0 sales. Sokki is not on
+  AlternativeTo yet, and the psychotherapy page planned for 14 Dec is not
+  live: both are the next steps for priorities 1 and 3.
 - 7 Dec 2026, Robin: nothing that is already built waits for the end of
   the feature pause ("Wenns schon gebaut ist: Rein damit!"). The pause only
   decides what gets started; Coach, Skills and the team pilot ship once they

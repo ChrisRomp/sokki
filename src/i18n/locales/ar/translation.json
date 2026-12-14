@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "ملخص اجتماع ينتظر ذاكرة متاحة. افتح الاجتماع لتجربة الآن أو كتابته باستخدام Claude Code أو Codex.",
     "screenNotRecordedTitle": "لم تُسجَّل الشاشة",
     "screenNotRecordedNotAllowed": "لا يُسمح لـ Sokki بتسجيل الشاشة بعد. يُسجَّل الاجتماع بدونها.",
-    "screenNotRecorded": "يُسجَّل الاجتماع بدون الشاشة."
+    "screenNotRecorded": "يُسجَّل الاجتماع بدون الشاشة.",
+    "notesNotSentTitle": "لم تُرسل الملاحظات",
+    "slackNotPostedTitle": "لم تُنشر الملاحظات في Slack",
+    "notesNotSentGmail": "تم تسجيل الخروج من Gmail. سجّل الدخول مجددًا وسيرسلها Sokki.",
+    "notesNotSentMail": "لا يُسمح لـ Sokki بالتحكم في Mail. اسمح بذلك ثم أعد الإرسال.",
+    "notesNotSentCalendar": "لا يُسمح لـ Sokki بقراءة التقويم. اسمح بذلك ثم أعد الإرسال.",
+    "slackNotPosted": "تم تسجيل الخروج من Slack. سجّل الدخول مجددًا وسينشرها Sokki."
   },
   "notices": {
     "errorOne": "{{n}} خطأ",
@@ -1454,7 +1460,11 @@
       "keep": "متابعة التسجيل",
       "stop": "إيقاف",
       "chatTitle": "أنت تسجّل",
-      "chatPost": "انشر في الدردشة"
+      "chatPost": "انشر في الدردشة",
+      "fixGmailTitle": "لم تُرسل الملاحظات",
+      "fixGmailHint": "تم الخروج من Gmail",
+      "fixSlackTitle": "الملاحظات ليست في Slack",
+      "fixSlackHint": "تم الخروج من Slack"
     },
     "group": {
       "today": "اليوم",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki غير موجود في القائمة؟",
     "notListedHow": "انقر «+» أسفل القائمة واختر Sokki من التطبيقات. أو اسحب Sokki من Finder إلى القائمة.",
     "reveal": "إظهار Sokki في Finder"
+  },
+  "fix": {
+    "reconnectGmail": "إعادة ربط Gmail",
+    "reconnectSlack": "إعادة ربط Slack",
+    "reconnectGoogle": "إعادة ربط Google",
+    "openSystemSettings": "فتح إعدادات النظام",
+    "openWindowsSettings": "فتح إعدادات Windows",
+    "waiting": "في انتظار تسجيل الدخول…",
+    "failed": "لم ينجح تسجيل الدخول",
+    "openModels": "فتح النماذج",
+    "openSound": "اختيار الميكروفون",
+    "openSettings": "فتح الإعدادات"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

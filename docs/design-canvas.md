@@ -49,6 +49,25 @@ CHANGED (pixel share + diff PNG) or MISSING against the canvas, and runs
 warnings only); republish the CHANGED boards. After publishing,
 `scripts/ui-check.sh --accept <out>` (numbers: `docs/research/ui-self-check-2026-12.md`).
 
+## Open questions: one page each, state on top (Robin, 11.12.2026)
+
+Robin on the shared page "Offen": "Hard to read, I don't know what I should
+look at, at what state is the thing in." Two sessions had placed their boards
+on the same spot, and one title lay across the other's boards. Since then:
+
+- Each open question gets its own page, `Offen · <Thema>` (page id
+  `offen-<thema>`), made by the session that asks. No shared "Offen".
+- Its first line is a `title1` note that says the state and the question:
+  `<Thema>: offen, Robin entscheidet <was>` (or `gebaut, zur Abnahme`).
+- Next to it one sticky: what Robin answers, the recommendation first, and
+  where (the session's chat).
+- Once Robin decides, the session deletes the page with its boards and
+  notes (what was dropped goes to `docs/research/`).
+- `scripts/canvas-lint.py <canvas.json>` before every publish: no overlaps on
+  any page, no shared "Offen", a state title and a sticky on every open page.
+  Fix what it finds in the boards you touch; tell the release manager about
+  the rest.
+
 ## Adding a board
 
 - Take the screenshot in a spec. Whole pages that no other spec shows go

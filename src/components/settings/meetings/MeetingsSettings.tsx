@@ -74,6 +74,7 @@ import {
   type MeetingSettings as MeetingSettingsType,
   type SummaryWait,
 } from "@/bindings";
+import { FixButton } from "@/lib/fix";
 import { gigabytes } from "@/hooks/useSummaryModel";
 import { CLI_INFO, isCli, useFoundClis } from "../models/CliModels";
 import { useSettings } from "../../../hooks/useSettings";
@@ -380,6 +381,9 @@ const Warnings: React.FC<{ record: MeetingRecord }> = ({ record }) => {
           className="flex flex-wrap items-center gap-x-2 text-xs text-warning select-text"
         >
           {i === last && waiting ? waitLine(t, i18n.language, wait, w) : w}
+          {record.warning_fixes?.[w] && (
+            <FixButton fix={record.warning_fixes[w]!} />
+          )}
           {i === last && record.summary_missing && done && (
             <TryAgain
               label={waiting ? t("meetings.summaryWait.tryNow") : undefined}

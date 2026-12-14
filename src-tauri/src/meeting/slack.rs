@@ -21,6 +21,8 @@
 //! Switch: `meetings.slack_post_huddles` (on after connecting). Only in
 //! builds made with the Slack app's client id ([`client_id`]).
 
+use crate::fix::Fix;
+use crate::notices::{Notice, NoticeCode, NoticeSource};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -176,7 +178,6 @@ struct Texts {
     page_failed: &'static str,
     posted: &'static str,
     post_failed: &'static str,
-    signed_out: &'static str,
 }
 
 fn texts(app_language: &str) -> Texts {
@@ -187,8 +188,6 @@ fn texts(app_language: &str) -> Texts {
                 "Die Verbindung mit Slack hat nicht geklappt. Versuch es in Sokki noch einmal.",
             posted: "Die Notizen stehen im Thread des Huddles.",
             post_failed: "Die Notizen konnten nicht in den Huddle-Thread: {error}",
-            signed_out:
-                "Sokki ist nicht mehr mit Slack verbunden. Verbinde es in den Einstellungen neu.",
         }
     } else {
         Texts {
@@ -196,7 +195,6 @@ fn texts(app_language: &str) -> Texts {
             page_failed: "Connecting to Slack didn't work. Try again in Sokki.",
             posted: "The notes are in the huddle's thread.",
             post_failed: "Couldn't post the notes into the huddle's thread: {error}",
-            signed_out: "Sokki is no longer connected to Slack. Connect it again in Settings.",
         }
     }
 }
@@ -618,18 +616,61 @@ pub fn note_ready(app: &AppHandle, meeting_id: &str) {
         let language = crate::settings::get_settings(&app).app_language;
         let t = texts(&language);
         match post(&app, &id, file) {
-            Ok(()) => banner(t.posted),
+            Ok(()) => {
+                waiting(&id, false);
+                crate::notices::clear(&app, NoticeSource::Slack);
+                banner(t.posted)
+            }
             Err(e) => {
                 log::warn!("Slack: meeting {id}: posting failed: {e:#}");
                 let text = format!("{e:#}");
                 if is_signed_out_text(&text) {
-                    banner(t.signed_out);
+                    // One click signs in again, and the notes are posted
+                    // then (docs/design/fix-in-place.md).
+                    waiting(&id, true);
+                    let title = app
+                        .state::<Arc<MeetingStore>>()
+                        .get(&id)
+                        .and_then(|r| r.title);
+                    crate::notices::raise_without_overlay(
+                        &app,
+                        Notice::new(NoticeCode::SlackNotPosted, NoticeSource::Slack)
+                            .with_detail(title)
+                            .with_fix(&app, Some(Fix::ReconnectSlack)),
+                    );
+                    super::prompt::ask_fix(&app, super::prompt::FixRow::SlackNotPosted);
                 } else {
                     banner(&t.post_failed.replace("{error}", &text));
                 }
             }
         }
     });
+}
+
+/// Meetings whose notes wait for Slack's sign-in to come back.
+static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn waiting(id: &str, wait: bool) {
+    let mut w = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    w.retain(|x| x != id);
+    if wait {
+        w.push(id.to_string());
+    }
+}
+
+/// Slack's sign-in is back ([`crate::fix::after_fixed`]): the huddle notes
+/// that waited for it are posted now.
+pub fn retry_after_fix(app: &AppHandle, _fix: &Fix) {
+    let ids: Vec<String> = std::mem::take(&mut *WAITING.lock().unwrap_or_else(|e| e.into_inner()));
+    if !ids.is_empty() {
+        log::info!(
+            "Slack is back: posting the notes of {} huddle(s) that waited for it",
+            ids.len()
+        );
+    }
+    for id in ids {
+        note_ready(app, &id);
+    }
 }
 
 /// One post at a time, so a summary retry can't post twice.

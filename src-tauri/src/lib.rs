@@ -18,6 +18,7 @@ mod config_watch;
 mod dictation_cleanup;
 mod dictionary;
 pub mod engine_supervisor;
+mod fix;
 mod floating;
 mod helpers;
 mod hooks;
@@ -1214,6 +1215,9 @@ pub fn run(cli_args: CliArgs) {
             commands::workflows::workflows_item,
             commands::workflows::workflows_chat,
             commands::workflows::workflows_install_skill,
+            commands::tasks::tasks_list,
+            commands::tasks::task_set_done,
+            commands::tasks::task_hand_off,
             commands::audio::get_microphone_mode,
             commands::audio::get_windows_microphone_permission_status,
             commands::audio::open_microphone_privacy_settings,
@@ -1248,6 +1252,7 @@ pub fn run(cli_args: CliArgs) {
             notices::get_active_notices,
             notices::dismiss_notice,
             notices::dismiss_overlay_notice,
+            fix::run_fix,
         ])
         .events(collect_events![
             managers::history::HistoryUpdatePayload,

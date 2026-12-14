@@ -13,6 +13,7 @@ export { SpeakersPage } from "./speakers/SpeakersPage";
 export { SearchPage } from "./search/SearchPage";
 export { CoachPage } from "./coach/CoachPage";
 export { WorkflowsPage } from "./workflows/WorkflowsPage";
+export { TasksPage } from "./tasks/TasksPage";
 
 // Individual setting components
 export { MicrophoneSelector } from "./MicrophoneSelector";

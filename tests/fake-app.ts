@@ -1712,6 +1712,110 @@ export async function open(page: Page, s: Scenario) {
               "/Applications/Sokki.app/Contents/Resources/resources/bin/sokki",
           };
         },
+        // Aufgaben (commands/tasks.rs): two invented meetings; the first
+        // two tasks are the ones the workflows mock prepared things for.
+        tasks_list: () =>
+          (w.__tasks ??= [
+            {
+              meeting_id: "m-web",
+              meeting_title: "Wochenplanung Web-Team",
+              date: new Date(Date.now() - 2 * 3600e3).toISOString(),
+              text: "Checkout-Formular auf dem Handy durchtesten",
+              owner: "Ich",
+              mine: true,
+              done: false,
+              at_ms: 724000,
+              quote:
+                "Kannst du das Formular auf dem Handy noch mal durchklicken, bevor wir live gehen?",
+              due_text: "bis Freitag",
+            },
+            {
+              meeting_id: "m-web",
+              meeting_title: "Wochenplanung Web-Team",
+              date: new Date(Date.now() - 2 * 3600e3).toISOString(),
+              text: "PR für das neue Checkout fertig machen",
+              owner: "Tomás Reyes",
+              mine: false,
+              done: false,
+              at_ms: 511000,
+              quote:
+                "Ich mach den PR bis Donnerstag fertig, dann kann Alex drüberschauen.",
+              due_text: "bis Donnerstag",
+            },
+            {
+              meeting_id: "m-herbst",
+              meeting_title: "Herbstaktion planen",
+              date: new Date(Date.now() - 26 * 3600e3).toISOString(),
+              text: "Angebot für 500 Plakate anfragen",
+              owner: "Ich",
+              mine: true,
+              done: false,
+              at_ms: 192000,
+              quote: "Frag du bitte bei der Druckerei nach 500 Plakaten an.",
+              due_text: null,
+            },
+            {
+              meeting_id: "m-herbst",
+              meeting_title: "Herbstaktion planen",
+              date: new Date(Date.now() - 26 * 3600e3).toISOString(),
+              text: "Budget-Übersicht für Lena",
+              owner: "Ich",
+              mine: true,
+              done: false,
+              at_ms: 1300000,
+              quote: "Mach Lena bitte eine kurze Übersicht, was das kostet.",
+              due_text: null,
+            },
+            {
+              meeting_id: "m-herbst",
+              meeting_title: "Herbstaktion planen",
+              date: new Date(Date.now() - 26 * 3600e3).toISOString(),
+              text: "Plakatentwurf an die Agentur schicken",
+              owner: "Lena Vogel",
+              mine: false,
+              done: true,
+              at_ms: 845000,
+              quote: "Den Entwurf schick ich heute noch an die Agentur.",
+              due_text: null,
+            },
+          ]),
+        task_set_done: (a) => {
+          answers.tasks_list({});
+          (w.__taskTicks ??= []).push(`${a.done ? "x" : "-"}:${a.text}`);
+          for (const t of w.__tasks)
+            if (t.meeting_id === a.meetingId && t.text === a.text)
+              t.done = a.done;
+          return null;
+        },
+        task_hand_off: (a) => {
+          answers.workflows_view({});
+          (w.__handOffs ??= []).push(`${a.agent}:${a.text}`);
+          setTimeout(() => {
+            w.__wf.waiting.push({
+              meeting_id: a.meetingId,
+              meeting_title: "Wochenplanung Web-Team",
+              item_id: "3",
+              kind: "mail",
+              task: a.text,
+              title: "Testbericht an Alex",
+              summary:
+                "Formular auf zwei Handys durchgeklickt: zwei Fehler im Feld PLZ, Screenshots im Ordner.",
+              to: ["alex@example.com"],
+              subject: "Checkout auf dem Handy: zwei Fehler",
+              body: "Hallo Alex,\n\nich habe das Formular auf iPhone und Pixel durchgeklickt. Im Feld PLZ springt die Tastatur auf Buchstaben, und der Weiter-Knopf verschwindet hinter ihr.\n\nViele Grüße",
+              file_path: null,
+              agent: a.agent === "codex" ? "Codex" : "Claude Code",
+              at: new Date().toISOString(),
+            });
+            w.__emit("task-hand-off-done", {
+              meeting_id: a.meetingId,
+              text: a.text,
+              ok: true,
+              error: null,
+            });
+          }, w.__handOffMs ?? 400);
+          return null;
+        },
         workflows_open_log: (a) => {
           (w.__wfLogs ??= []).push(a.name);
           return null;

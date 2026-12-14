@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import { commands, type NoticeCode, type NoticeLevel } from "@/bindings";
+import {
+  commands,
+  type Fix,
+  type NoticeCode,
+  type NoticeLevel,
+} from "@/bindings";
 import { NoticeBadgeIcon } from "@/components/icons/NoticeBadgeIcon";
+import { FixButton } from "@/lib/fix";
 import { useHoverTimer } from "@/lib/hoverTimer";
 import { noticeDisplay } from "@/lib/notices";
 import { type LocalNotice, useNoticeStore } from "@/stores/noticeStore";
@@ -72,6 +78,8 @@ interface NoticeRowProps {
   explanation?: string;
   detail?: string | null;
   action?: LocalNotice["action"];
+  /** The one button that ends the problem (docs/design/fix-in-place.md). */
+  fix?: Fix | null;
   report?: ReportAsk;
   onDismiss: () => void;
 }
@@ -82,6 +90,7 @@ const NoticeRow: React.FC<NoticeRowProps> = ({
   explanation,
   detail,
   action,
+  fix,
   report,
   onDismiss,
 }) => {
@@ -104,6 +113,7 @@ const NoticeRow: React.FC<NoticeRowProps> = ({
             {action.label}
           </button>
         )}
+        {fix && <FixButton fix={fix} className="mt-1.5" />}
         {report && <ReportRow {...report} />}
       </div>
       <button
@@ -118,7 +128,12 @@ const NoticeRow: React.FC<NoticeRowProps> = ({
   );
 };
 
-const NoticeCard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const NoticeCard: React.FC<{
+  children: React.ReactNode;
+  /** A toast with a sign-in to redo stays until it's answered: what failed
+   * waits for that one click. */
+  stay: boolean;
+}> = ({ children, stay }) => {
   const toasts = useNoticeStore((s) => s.toasts);
   const panelOpen = useNoticeStore((s) => s.panelOpen);
   const footerShown = useNoticeStore((s) => s.footerShown);
@@ -128,7 +143,7 @@ const NoticeCard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // `toasts` changes with every new notice, which restarts the time. Under
   // the mouse it stands still and goes on from there (Robin 2026-11-30:
   // "Hovering on disappearing boxes should always freeze the timer").
-  useHoverTimer(panelOpen ? null : toasts, TOAST_MS, hovered, hide);
+  useHoverTimer(panelOpen || stay ? null : toasts, TOAST_MS, hovered, hide);
 
   // Only the open list closes this way. A toast ends by itself, and dialogs
   // and shortcut capture have their own use for Escape.
@@ -225,6 +240,7 @@ export const NoticePanel: React.FC = () => {
             notice.detail && keyDetails?.includes(notice.detail)
               ? null
               : notice.detail,
+          fix: notice.fix,
           onDismiss: () => dismiss(notice),
         };
       }),
@@ -249,7 +265,12 @@ export const NoticePanel: React.FC = () => {
           ))}
       </div>
       {rows.length > 0 && (
-        <NoticeCard>
+        <NoticeCard
+          stay={
+            !panelOpen &&
+            rows.some((row) => row.fix?.kind.startsWith("reconnect_"))
+          }
+        >
           {rows.map(({ id, ...row }) => (
             <NoticeRow key={id} {...row} />
           ))}

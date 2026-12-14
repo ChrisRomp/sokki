@@ -54,7 +54,7 @@ import { useOsType } from "@/hooks/useOsType";
  * built-in steps have no gear. What the agent prepared opens from "2
  * prüfen" on the tasks row; the separate "Du gibst frei" row is gone. */
 
-type Panel = { kind: "chat" } | { kind: "waiting" } | null;
+type Panel = { kind: "chat" } | null;
 
 const AFTER_MEETING = [
   "meeting.note_ready",
@@ -570,12 +570,20 @@ export const WorkflowsPage: React.FC = () => {
                 {waiting.length > 0 && (
                   <Button
                     size="sm"
-                    onClick={() => setPanel({ kind: "waiting" })}
+                    // What waits is checked at its task on Aufgaben
+                    // (Robin 2026-12-10), not in a panel here.
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent("sokki-open-section", {
+                          detail: "tasks",
+                        }),
+                      )
+                    }
                     data-testid="workflows-review"
                     className="!py-0 !px-2.5 h-[26px] !text-[12.5px] leading-none inline-flex items-center gap-1.5"
                   >
                     <Inbox size={13} aria-hidden="true" />
-                    {t("workflows.review", { count: waiting.length })}
+                    {t("workflows.reviewOnTasks", { count: waiting.length })}
                   </Button>
                 )}
                 <Gear
@@ -644,9 +652,7 @@ export const WorkflowsPage: React.FC = () => {
         >
           <div className="flex items-center gap-2 px-[18px] pt-4 pb-1.5">
             <span className="flex-1 text-[14px] font-semibold">
-              {panel.kind === "chat"
-                ? t("workflows.new")
-                : t("workflows.approve")}
+              {t("workflows.new")}
             </span>
             <button
               type="button"
@@ -657,24 +663,14 @@ export const WorkflowsPage: React.FC = () => {
               <X size={14} />
             </button>
           </div>
-          {panel.kind === "chat" ? (
-            <ChatPanel
-              view={view}
-              onDraft={(name) => {
-                setDraft(name);
-                void load();
-              }}
-              onChanged={setView}
-            />
-          ) : (
-            <WaitingPanel
-              items={waiting}
-              onChanged={(v) => {
-                setView(v);
-                if (v.waiting.length === 0) setPanel(null);
-              }}
-            />
-          )}
+          <ChatPanel
+            view={view}
+            onDraft={(name) => {
+              setDraft(name);
+              void load();
+            }}
+            onChanged={setView}
+          />
         </aside>
       )}
     </div>
@@ -1062,120 +1058,5 @@ const ChatPanel: React.FC<{
         </div>
       </div>
     </>
-  );
-};
-
-const KIND_ICON: Record<string, React.ReactNode> = {
-  mail: <Mail size={15} />,
-  file: <FileText size={15} />,
-  note: <NotebookPen size={15} />,
-};
-
-const WaitingPanel: React.FC<{
-  items: WaitingItem[];
-  onChanged: (v: WorkflowsView) => void;
-}> = ({ items, onChanged }) => {
-  const { t } = useTranslation();
-  const [busy, setBusy] = useState<string | null>(null);
-  const act = async (w: WaitingItem, action: string) => {
-    setBusy(`${w.meeting_id}/${w.item_id}`);
-    const r = await commands.workflowsItem(w.meeting_id, w.item_id, action);
-    setBusy(null);
-    if (r.status === "ok") {
-      onChanged(r.data);
-      if (action === "send") notify({ title: t("workflows.sent") });
-    } else notify({ title: r.error, level: "error" });
-  };
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-[18px] py-2 flex flex-col gap-3">
-      {items.map((w) => {
-        const key = `${w.meeting_id}/${w.item_id}`;
-        return (
-          <div
-            key={key}
-            className="rounded-xl border border-line bg-wash p-3 flex flex-col gap-2"
-            data-testid="waiting-item"
-          >
-            <div className="flex items-start gap-2.5">
-              <span className="size-7 shrink-0 rounded-lg bg-wash grid place-items-center text-ink-2">
-                {KIND_ICON[w.kind] ?? <Mic size={15} />}
-              </span>
-              <div className="flex-1 min-w-0">
-                <div className="text-[13.5px] font-semibold">{w.title}</div>
-                <div className="text-[12px] text-ink-3">
-                  {t("workflows.from", {
-                    meeting: w.meeting_title,
-                    agent: w.agent,
-                  })}
-                </div>
-              </div>
-            </div>
-            <p className="text-[12.5px] leading-[18px] text-ink-2 select-text">
-              {w.summary}
-            </p>
-            {w.kind === "mail" && (
-              <div className="rounded-lg bg-wash px-3 py-2 text-[12.5px] leading-[18px] select-text">
-                <div className="text-ink-3">
-                  {t("workflows.mailTo")}{" "}
-                  <span className="text-text">
-                    {w.to.length ? w.to.join(", ") : t("workflows.noRecipient")}
-                  </span>
-                </div>
-                <div className="text-ink-3">
-                  {t("workflows.mailSubject")}{" "}
-                  <span className="text-text">{w.subject}</span>
-                </div>
-                <div className="mt-2 whitespace-pre-wrap">{w.body}</div>
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy === key}
-                onClick={() => void act(w, "drop")}
-              >
-                {t("workflows.drop")}
-              </Button>
-              {w.kind === "file" && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy === key}
-                  onClick={() => void act(w, "open")}
-                >
-                  {t("workflows.open")}
-                </Button>
-              )}
-              {w.kind === "mail" && w.to.length > 0 ? (
-                <Button
-                  size="sm"
-                  disabled={busy === key}
-                  onClick={() => void act(w, "send")}
-                >
-                  {busy === key ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : (
-                    t("workflows.sendMail")
-                  )}
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  disabled={busy === key}
-                  onClick={() => void act(w, "done")}
-                >
-                  {t("workflows.done")}
-                </Button>
-              )}
-            </div>
-          </div>
-        );
-      })}
-      <p className="text-[11.5px] leading-4 text-ink-3 flex gap-1.5 pb-2">
-        <Lock size={12} className="shrink-0 mt-0.5" />
-        {t("workflows.onlyYouSend")}
-      </p>
-    </div>
   );
 };

@@ -9,7 +9,7 @@ interface NoticeDisplay {
   // Without one, the Live overlay shows the notice's detail instead.
   explanation?: (
     t: TFunction,
-    notice?: Pick<Notice, "resets_at" | "detail">,
+    notice?: Pick<Notice, "resets_at" | "detail" | "fix">,
   ) => string;
   // Details that are keys for the explanation, not text for the person.
   keyDetails?: readonly string[];
@@ -117,6 +117,23 @@ const NOTICE_DISPLAY: Record<NoticeCode, NoticeDisplay> = {
         ? t("errors.screenNotRecordedNotAllowed")
         : t("errors.screenNotRecorded"),
     keyDetails: ["not_allowed"],
+  },
+  // The detail is the meeting's title; the fix says why and draws the button.
+  NotesNotSent: {
+    title: "errors.notesNotSentTitle",
+    explanation: (t, notice) => {
+      const fix = notice?.fix;
+      if (fix?.kind === "reconnect_gmail") return t("errors.notesNotSentGmail");
+      if (fix?.kind === "system_settings" && fix.pane === "automation")
+        return t("errors.notesNotSentMail");
+      if (fix?.kind === "system_settings" && fix.pane === "calendars")
+        return t("errors.notesNotSentCalendar");
+      return "";
+    },
+  },
+  SlackNotPosted: {
+    title: "errors.slackNotPostedTitle",
+    explanation: (t) => t("errors.slackNotPosted"),
   },
 };
 

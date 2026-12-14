@@ -6,6 +6,7 @@
 //! instead of hiding it. If another session owns the overlay by then, call
 //! [`raise_without_overlay`].
 
+use crate::fix::Fix;
 use crate::overlay;
 use crate::tray;
 use crate::tray_i18n::TrayStrings;
@@ -40,6 +41,11 @@ pub enum NoticeSource {
     /// A meeting's screen video ("Meeting with screen", `video/`). Its own
     /// slot, so the meeting's start and stop don't clear it.
     Screen,
+    /// The notes mail after a meeting (`meeting::mail`). Its own slot, so a
+    /// meeting's start doesn't clear a mail that still waits for a fix.
+    Mail,
+    /// The notes posted into a Slack huddle's thread (`meeting::slack`).
+    Slack,
 }
 
 /// The frontend maps each code to its text in `src/lib/notices.ts`.
@@ -76,6 +82,13 @@ pub enum NoticeCode {
     /// A "Meeting with screen" recorded without the screen (`video::
     /// screen_failed`; detail "not_allowed" or the raw error).
     ScreenNotRecorded,
+    /// The notes mail didn't go out because the sign-in is gone (Gmail) or
+    /// a permission is missing (`meeting::mail`); detail: the meeting's
+    /// title. Comes with its fix.
+    NotesNotSent,
+    /// The huddle notes weren't posted: Slack signed Sokki out
+    /// (`meeting::slack`); detail: the meeting's title.
+    SlackNotPosted,
 }
 
 impl NoticeCode {
@@ -92,7 +105,10 @@ impl NoticeCode {
             | Self::NoModelSelected
             | Self::FileTranscriptionFailed
             | Self::MeetingStartFailed
-            | Self::MeetingStopFailed => NoticeLevel::Error,
+            | Self::MeetingStopFailed
+            // Nobody got the notes, and nothing goes until it's fixed.
+            | Self::NotesNotSent
+            | Self::SlackNotPosted => NoticeLevel::Error,
             // The note or dictation is there; the hook's step is not.
             Self::PasteUnconfirmed
             | Self::PostProcessFailed
@@ -108,6 +124,32 @@ impl NoticeCode {
             // The meeting is there; its screen video isn't.
             | Self::ScreenNotRecorded => NoticeLevel::Warning,
         }
+    }
+
+    /// The button a notice of this code gets when its raiser gave none:
+    /// the exact settings pane for a missing permission
+    /// (docs/design/fix-in-place.md).
+    fn fix(self, detail: Option<&str>) -> Option<Fix> {
+        use crate::fix::{AppSection, SystemPane};
+        let section = match self {
+            Self::NoModelSelected => Some(AppSection::Models),
+            Self::MicrophoneSilent | Self::NoMicrophone => Some(AppSection::Sound),
+            _ => None,
+        };
+        if let Some(section) = section {
+            return Some(Fix::OpenSection { section });
+        }
+        let pane = match self {
+            Self::MicPermissionDenied => SystemPane::Microphone,
+            Self::ScreenNotRecorded if detail == Some("not_allowed") => SystemPane::ScreenRecording,
+            // The recorder's words when the microphone is off for Sokki
+            // (crates/sokki-recorder, capture/engine.rs).
+            Self::MeetingStartFailed if detail.is_some_and(|d| d.contains("access is denied")) => {
+                SystemPane::Microphone
+            }
+            _ => return None,
+        };
+        Some(Fix::SystemSettings { pane })
     }
 
     /// The same `errors.*Title` string the frontend shows (see `build.rs`).
@@ -135,6 +177,8 @@ impl NoticeCode {
             Self::CliFailed => &strings.cli_failed_title,
             Self::SummaryWaiting => &strings.summary_waiting_title,
             Self::ScreenNotRecorded => &strings.screen_not_recorded_title,
+            Self::NotesNotSent => &strings.notes_not_sent_title,
+            Self::SlackNotPosted => &strings.slack_not_posted_title,
         }
     }
 }
@@ -149,6 +193,9 @@ pub struct Notice {
     /// When the failure ends by itself (Unix seconds), such as a usage
     /// limit's reset; the frontend shows it in the person's time format.
     pub resets_at: Option<i64>,
+    /// The one button that ends the problem, right in the notice
+    /// (`crate::fix`, docs/design/fix-in-place.md).
+    pub fix: Option<Fix>,
 }
 
 impl Notice {
@@ -159,7 +206,14 @@ impl Notice {
             source,
             detail: None,
             resets_at: None,
+            fix: None,
         }
+    }
+
+    /// The notice's button: shown only when this computer can do it.
+    pub fn with_fix(mut self, app: &AppHandle, fix: Option<Fix>) -> Self {
+        self.fix = fix.and_then(|f| crate::fix::doable(app, f));
+        self
     }
 
     pub fn with_resets_at(mut self, resets_at: Option<i64>) -> Self {
@@ -242,7 +296,13 @@ pub fn raise(app: &AppHandle, notice: Notice) {
 
 /// [`raise`] for a failure that isn't the session on the overlay, such as a
 /// late paste from an earlier one.
-pub fn raise_without_overlay(app: &AppHandle, notice: Notice) {
+pub fn raise_without_overlay(app: &AppHandle, mut notice: Notice) {
+    if notice.fix.is_none() {
+        notice.fix = notice
+            .code
+            .fix(notice.detail.as_deref())
+            .and_then(|f| crate::fix::doable(app, f));
+    }
     // Code and source only: the detail may hold a raw error. Night tests
     // read this to tell a notice from a silent failure.
     log::info!("Notice raised: {:?} ({:?})", notice.code, notice.source);
@@ -266,6 +326,24 @@ pub fn clear_matching(app: &AppHandle, source: NoticeSource, code: Option<Notice
         let store = app.state::<NoticeStore>();
         let mut active = store.lock();
         let cleared = remove(&mut active, source, code);
+        if cleared {
+            publish(app, &active, None);
+        }
+        cleared
+    };
+    if cleared {
+        tray::refresh_tray_icon(app);
+    }
+}
+
+/// Clears every notice whose button was `fix`: the sign-in is back.
+pub fn clear_fixed(app: &AppHandle, fix: &Fix) {
+    let cleared = {
+        let store = app.state::<NoticeStore>();
+        let mut active = store.lock();
+        let before = active.len();
+        active.retain(|n| n.fix.as_ref() != Some(fix));
+        let cleared = active.len() != before;
         if cleared {
             publish(app, &active, None);
         }
@@ -329,6 +407,25 @@ mod tests {
                 file(NoticeCode::FileTranscriptionFailed),
             ]
         );
+    }
+
+    #[test]
+    fn a_missing_permission_brings_its_settings_pane() {
+        use crate::fix::SystemPane;
+        assert_eq!(
+            NoticeCode::MicPermissionDenied.fix(None),
+            Some(Fix::SystemSettings {
+                pane: SystemPane::Microphone
+            })
+        );
+        assert_eq!(
+            NoticeCode::ScreenNotRecorded.fix(Some("not_allowed")),
+            Some(Fix::SystemSettings {
+                pane: SystemPane::ScreenRecording
+            })
+        );
+        assert_eq!(NoticeCode::ScreenNotRecorded.fix(Some("raw error")), None);
+        assert_eq!(NoticeCode::PasteFailed.fix(None), None);
     }
 
     #[test]

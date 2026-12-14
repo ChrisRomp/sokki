@@ -61,6 +61,16 @@ for (const s of surfaces) {
 if (process.argv.includes("--github")) {
   const desc = execSync("gh repo view feynnon/sokki --json description -q .description", { encoding: "utf8" });
   check("GitHub description of feynnon/sokki (gh repo edit feynnon/sokki --description …)", desc);
+  // The repo's social image (link previews of github.com/feynnon/sokki) is
+  // website/og.png. Robin, 13.12.: it still said the old Mac-only tagline.
+  const og = execSync(
+    `gh api graphql -f query='{repository(owner:"feynnon",name:"sokki"){openGraphImageUrl}}' -q .data.repository.openGraphImageUrl`,
+    { encoding: "utf8" },
+  ).trim();
+  const remote = Buffer.from(await (await fetch(og)).arrayBuffer());
+  if (!remote.equals(readFileSync(join(root, "website/og.png")))) {
+    errors.push("GitHub social preview differs from website/og.png. Upload website/og.png at https://github.com/feynnon/sokki/settings (Social preview › Edit › Upload an image).");
+  }
 }
 
 if (errors.length) {

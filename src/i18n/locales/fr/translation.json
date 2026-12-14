@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Le résumé d'une réunion attend de la mémoire libre. Ouvrez la réunion pour réessayer ou l'écrire avec Claude Code ou Codex.",
     "screenNotRecordedTitle": "Écran non enregistré",
     "screenNotRecordedNotAllowed": "Sokki n’a pas encore le droit d’enregistrer l’écran. La réunion est enregistrée sans lui.",
-    "screenNotRecorded": "La réunion est enregistrée sans l'écran."
+    "screenNotRecorded": "La réunion est enregistrée sans l'écran.",
+    "notesNotSentTitle": "Notes non envoyées",
+    "slackNotPostedTitle": "Notes non publiées sur Slack",
+    "notesNotSentGmail": "Gmail est déconnecté. Reconnectez-vous et Sokki les envoie.",
+    "notesNotSentMail": "Sokki ne peut pas contrôler Mail. Autorisez-le, puis renvoyez.",
+    "notesNotSentCalendar": "Sokki ne peut pas lire le calendrier. Autorisez-le, puis renvoyez.",
+    "slackNotPosted": "Slack est déconnecté. Reconnectez-vous et Sokki les publie."
   },
   "notices": {
     "errorOne": "{{n}} erreur",
@@ -1454,7 +1460,11 @@
       "keep": "Continuer",
       "stop": "Arrêter",
       "chatTitle": "Vous enregistrez",
-      "chatPost": "Le publier dans le chat"
+      "chatPost": "Le publier dans le chat",
+      "fixGmailTitle": "Notes non envoyées",
+      "fixGmailHint": "Gmail est déconnecté",
+      "fixSlackTitle": "Notes absentes de Slack",
+      "fixSlackHint": "Slack est déconnecté"
     },
     "group": {
       "today": "Aujourd’hui",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki n’est pas dans la liste ?",
     "notListedHow": "Cliquez sur « + » sous la liste et choisissez Sokki dans Applications. Ou faites glisser Sokki depuis le Finder dans la liste.",
     "reveal": "Afficher Sokki dans le Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Reconnecter Gmail",
+    "reconnectSlack": "Reconnecter Slack",
+    "reconnectGoogle": "Reconnecter Google",
+    "openSystemSettings": "Ouvrir les Réglages Système",
+    "openWindowsSettings": "Ouvrir les Paramètres Windows",
+    "waiting": "En attente de la connexion…",
+    "failed": "La connexion n'a pas fonctionné",
+    "openModels": "Ouvrir les modèles",
+    "openSound": "Choisir le micro",
+    "openSettings": "Ouvrir les réglages"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

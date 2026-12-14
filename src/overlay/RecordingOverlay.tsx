@@ -457,8 +457,13 @@ const RecordingOverlay: React.FC = () => {
     </span>
   );
   const noticeClass = shownNotice ? `cnotice level-${shownNotice.level}` : "";
+  // A notice with a fix (a missing permission) opens its settings pane on
+  // the click that dismisses it (docs/design/fix-in-place.md).
   const dismissNotice = shownNotice
-    ? () => commands.dismissOverlayNotice()
+    ? () => {
+        if (shownNotice.fix) void commands.runFix(shownNotice.fix);
+        void commands.dismissOverlayNotice();
+      }
     : undefined;
 
   // ---- Live overlay: a pill that sculpts open into a panel ----

@@ -32,8 +32,13 @@ export const sendNow = async (id: string, onError?: (e: string) => void) => {
     status: "error" as const,
     error: String(e),
   }));
-  if (r?.status === "error") onError?.(r.error);
+  // A failure with a button is on screen already, as a notice
+  // (meeting/mail.rs, SHOWN_AS_NOTICE).
+  if (r?.status === "error" && r.error !== SHOWN_AS_NOTICE) onError?.(r.error);
 };
+
+/** The send failed and its notice with the fix button shows already. */
+export const SHOWN_AS_NOTICE = "shown_as_notice";
 
 export const holdMail = async (id: string, failed: string) => {
   const r = await commands.meetingMailHold(id).catch((e) => ({

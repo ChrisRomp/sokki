@@ -161,6 +161,7 @@ notices::raise(
 
 **Rules:**
 
+- A notice whose problem one click ends carries that click: `.with_fix(app, Some(Fix::…))` (`src-tauri/src/fix.rs`), drawn as one button by `FixButton` (`src/lib/fix.tsx`). Never write "in Settings" into its text; `scripts/check-fix-in-place.ts` (merge gate) fails on that (`docs/design/fix-in-place.md`).
 - Rust sends codes, never display strings. Use `with_detail` for what only Rust knows, such as a model name or a raw error.
 - Sokki keeps one notice per `NoticeSource`, and a newer one replaces it. A notice ends when its source next succeeds or when the user dismisses it (the X in the window's list). When a source next succeeds, call `notices::clear` before raising anything about that session, or the clear wipes the session's own notice.
 - A message from the frontend goes through `notify` in `stores/noticeStore.ts`, the app's only toast. Without a `key` it's a click's result and ends with its pop-up, such as a failed copy. With one it stays in the window's list of notices until dismissed or cleared, such as a file Sokki can't read. It's text the frontend already translated, so it needs no `NoticeCode`, and it doesn't show in the tray.

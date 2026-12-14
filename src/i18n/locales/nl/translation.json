@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "De samenvatting van een meeting wacht op vrij geheugen. Open de meeting om het nu te proberen of hem met Claude Code of Codex te schrijven.",
     "screenNotRecordedTitle": "Scherm niet opgenomen",
     "screenNotRecordedNotAllowed": "Sokki mag het scherm nog niet opnemen. De vergadering wordt zonder opgenomen.",
-    "screenNotRecorded": "De meeting wordt zonder scherm opgenomen."
+    "screenNotRecorded": "De meeting wordt zonder scherm opgenomen.",
+    "notesNotSentTitle": "Notities niet verzonden",
+    "slackNotPostedTitle": "Notities niet in Slack geplaatst",
+    "notesNotSentGmail": "Gmail is afgemeld. Meld je opnieuw aan en Sokki verstuurt ze.",
+    "notesNotSentMail": "Sokki mag Mail niet bedienen. Sta het toe en verstuur opnieuw.",
+    "notesNotSentCalendar": "Sokki mag de agenda niet lezen. Sta het toe en verstuur opnieuw.",
+    "slackNotPosted": "Slack is afgemeld. Meld je opnieuw aan en Sokki plaatst ze."
   },
   "notices": {
     "errorOne": "{{n}} fout",
@@ -1454,7 +1460,11 @@
       "keep": "Blijven opnemen",
       "stop": "Stoppen",
       "chatTitle": "Je neemt op",
-      "chatPost": "Post het in de chat"
+      "chatPost": "Post het in de chat",
+      "fixGmailTitle": "Notities niet verzonden",
+      "fixGmailHint": "Gmail is afgemeld",
+      "fixSlackTitle": "Notities niet in Slack",
+      "fixSlackHint": "Slack is afgemeld"
     },
     "group": {
       "today": "Vandaag",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Staat Sokki niet in de lijst?",
     "notListedHow": "Klik op ‘+’ onder de lijst en kies Sokki in Apps. Of sleep Sokki vanuit de Finder naar de lijst.",
     "reveal": "Toon Sokki in Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Gmail opnieuw verbinden",
+    "reconnectSlack": "Slack opnieuw verbinden",
+    "reconnectGoogle": "Google opnieuw verbinden",
+    "openSystemSettings": "Systeeminstellingen openen",
+    "openWindowsSettings": "Windows-instellingen openen",
+    "waiting": "Wachten op aanmelding…",
+    "failed": "Aanmelden is niet gelukt",
+    "openModels": "Modellen openen",
+    "openSound": "Microfoon kiezen",
+    "openSettings": "Instellingen openen"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

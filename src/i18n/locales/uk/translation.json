@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Підсумок зустрічі чекає на вільну пам'ять. Відкрийте зустріч, щоб спробувати зараз або написати його через Claude Code чи Codex.",
     "screenNotRecordedTitle": "Екран не записано",
     "screenNotRecordedNotAllowed": "Sokki ще не може записувати екран. Зустріч записується без нього.",
-    "screenNotRecorded": "Зустріч записується без екрана."
+    "screenNotRecorded": "Зустріч записується без екрана.",
+    "notesNotSentTitle": "Нотатки не надіслано",
+    "slackNotPostedTitle": "Нотатки не опубліковано в Slack",
+    "notesNotSentGmail": "Gmail вийшов із системи. Увійдіть знову, і Sokki їх надішле.",
+    "notesNotSentMail": "Sokki не може керувати Mail. Дозвольте й надішліть знову.",
+    "notesNotSentCalendar": "Sokki не може читати календар. Дозвольте й надішліть знову.",
+    "slackNotPosted": "Slack вийшов із системи. Увійдіть знову, і Sokki їх опублікує."
   },
   "notices": {
     "errorOne": "{{n}} помилка",
@@ -1454,7 +1460,11 @@
       "keep": "Продовжити запис",
       "stop": "Зупинити",
       "chatTitle": "Йде запис",
-      "chatPost": "Написати в чат"
+      "chatPost": "Написати в чат",
+      "fixGmailTitle": "Нотатки не надіслано",
+      "fixGmailHint": "Gmail вийшов із системи",
+      "fixSlackTitle": "Нотаток немає в Slack",
+      "fixSlackHint": "Slack вийшов із системи"
     },
     "group": {
       "today": "Сьогодні",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki немає в списку?",
     "notListedHow": "Натисніть «+» під списком і виберіть Sokki у «Програмах». Або перетягніть Sokki з Finder у список.",
     "reveal": "Показати Sokki у Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Підключити Gmail знову",
+    "reconnectSlack": "Підключити Slack знову",
+    "reconnectGoogle": "Підключити Google знову",
+    "openSystemSettings": "Відкрити Системні параметри",
+    "openWindowsSettings": "Відкрити Параметри Windows",
+    "waiting": "Чекаємо на вхід…",
+    "failed": "Увійти не вдалося",
+    "openModels": "Відкрити моделі",
+    "openSound": "Вибрати мікрофон",
+    "openSettings": "Відкрити налаштування"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

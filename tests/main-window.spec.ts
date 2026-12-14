@@ -19,7 +19,7 @@ async function shot(page: Page, name: string) {
 }
 
 test.describe("main window", () => {
-  test("first launch opens Meetings; five on top, three below (Leiste A)", async ({
+  test("first launch opens Meetings; six on top, three below (Leiste A)", async ({
     page,
   }) => {
     await open(page, { lang: "de", theme: "dark" });
@@ -34,10 +34,12 @@ test.describe("main window", () => {
     // Robin 2026-12-07: on top only what you look into; Deine Daten and
     // Sprecher left the sidebar. 2026-12-08: Wörterbuch went into
     // Einstellungen (Leiste 1). Coach last, Workflows above it (8.12.).
+    // Aufgaben under Meetings (10.12.).
     await expect(nav.getByRole("button")).toHaveText([
       "Suchen⌘K",
       "Meetings",
       "Notizen⇧⌘N",
+      "Aufgaben",
       "Workflows",
       "Coach",
       "Einstellungen",

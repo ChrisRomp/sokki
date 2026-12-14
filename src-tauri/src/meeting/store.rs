@@ -64,6 +64,11 @@ pub struct MeetingRecord {
     /// Problems that did not stop the note, one short sentence each (e.g.
     /// the summary model was offline). The error text is in the log.
     pub warnings: Vec<String>,
+    /// The button for a warning, keyed by its line: the line said what's
+    /// wrong, the button fixes it right there (`crate::fix`, such as "Gmail
+    /// verbinden" under "Notes not sent: Gmail is no longer connected.").
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub warning_fixes: std::collections::BTreeMap<String, crate::fix::Fix>,
     /// Set while the note lacks a summary that should be there.
     #[serde(default)]
     pub summary_missing: Option<SummaryMissing>,
@@ -186,6 +191,7 @@ impl MeetingStore {
         };
         for r in &mut records {
             upgrade_warnings(r);
+            known_fixes(r);
             if matches!(
                 r.status,
                 MeetingStatus::Recording | MeetingStatus::Processing { .. }
@@ -229,6 +235,8 @@ impl MeetingStore {
         {
             let mut g = self.lock();
             g.retain(|r| r.id != record.id);
+            let mut record = record;
+            known_fixes(&mut record);
             g.push(record);
         }
         self.save()
@@ -243,6 +251,7 @@ impl MeetingStore {
                 .find(|r| r.id == id)
                 .with_context(|| format!("meeting {id} not found"))?;
             f(r);
+            known_fixes(r);
             r.clone()
         };
         self.save()?;
@@ -419,6 +428,27 @@ pub fn move_to_trash(path: &Path) -> Result<()> {
     anyhow::bail!("no Trash for {} on this system", path.display())
 }
 
+/// The buttons for warnings Sokki writes without knowing the app: a line
+/// that says which setting is missing gets the button that opens it
+/// (docs/design/fix-in-place.md). Lines whose fix went away lose it.
+fn known_fixes(r: &mut MeetingRecord) {
+    use crate::fix::{Fix, SystemPane};
+    let audio = super::system_audio_warning();
+    for w in &r.warnings {
+        if *w == audio && SystemPane::ScreenRecording.url().is_some() && cfg!(target_os = "macos") {
+            r.warning_fixes
+                .entry(w.clone())
+                .or_insert(Fix::SystemSettings {
+                    // "Screen & System Audio Recording" holds the audio-only
+                    // list too (support.apple.com/guide/mac-help/mchl2844ecab).
+                    pane: SystemPane::ScreenRecording,
+                });
+        }
+    }
+    let warnings = &r.warnings;
+    r.warning_fixes.retain(|line, _| warnings.contains(line));
+}
+
 /// Records written before 0.2.5 kept raw error text in `warnings` (model
 /// URLs, hashes, ggml logs). Turns them into the card's short sentences;
 /// the error text was logged when it happened. A note that waits for its
@@ -446,7 +476,9 @@ fn upgrade_warnings(r: &mut MeetingRecord) {
             || w.starts_with("Transcribing ")
         {
             None
-        } else if w.starts_with("Only the microphone was recorded; system audio was unavailable") {
+        } else if w.starts_with("Only the microphone was recorded; system audio was unavailable")
+            || w.starts_with("Only the microphone was recorded. To record calls too")
+        {
             Some(super::system_audio_warning())
         } else if w.starts_with("Microphone problem during the recording") {
             Some(super::MIC_PROBLEM.to_string())
@@ -473,6 +505,27 @@ fn upgrade_warnings(r: &mut MeetingRecord) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_audio_line_gets_its_settings_button() {
+        let mut r = record("m", "2026-12-14T10:00:00+01:00", MeetingStatus::Done);
+        // The line as written before 14 Dec 2026, with the path in it.
+        r.warnings = vec!["Only the microphone was recorded. To record calls too, allow System Audio Recording for Sokki in System Settings → Privacy & Security.".into()];
+        upgrade_warnings(&mut r);
+        known_fixes(&mut r);
+        assert_eq!(r.warnings, vec![crate::meeting::system_audio_warning()]);
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            r.warning_fixes.get(&r.warnings[0]),
+            Some(&crate::fix::Fix::SystemSettings {
+                pane: crate::fix::SystemPane::ScreenRecording
+            })
+        );
+        // The line gone: its button goes too.
+        r.warnings.clear();
+        known_fixes(&mut r);
+        assert!(r.warning_fixes.is_empty());
+    }
 
     #[test]
     fn old_raw_warnings_become_short_sentences() {
@@ -526,6 +579,7 @@ mod tests {
             note_path: None,
             speakers: vec![],
             warnings: vec![],
+            warning_fixes: Default::default(),
             summary_missing: None,
             audio_deleted: false,
             samples_until: None,

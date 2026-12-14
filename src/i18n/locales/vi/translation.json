@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Tóm tắt của một cuộc họp đang chờ bộ nhớ trống. Mở cuộc họp để thử ngay hoặc viết bằng Claude Code hay Codex.",
     "screenNotRecordedTitle": "Không ghi màn hình",
     "screenNotRecordedNotAllowed": "Sokki chưa được ghi màn hình. Cuộc họp được ghi không có màn hình.",
-    "screenNotRecorded": "Cuộc họp được ghi không có màn hình."
+    "screenNotRecorded": "Cuộc họp được ghi không có màn hình.",
+    "notesNotSentTitle": "Chưa gửi ghi chú",
+    "slackNotPostedTitle": "Chưa đăng ghi chú lên Slack",
+    "notesNotSentGmail": "Gmail đã đăng xuất. Đăng nhập lại và Sokki sẽ gửi.",
+    "notesNotSentMail": "Sokki không được điều khiển Mail. Hãy cho phép rồi gửi lại.",
+    "notesNotSentCalendar": "Sokki không được đọc lịch. Hãy cho phép rồi gửi lại.",
+    "slackNotPosted": "Slack đã đăng xuất. Đăng nhập lại và Sokki sẽ đăng."
   },
   "notices": {
     "errorOne": "{{n}} lỗi",
@@ -1454,7 +1460,11 @@
       "keep": "Tiếp tục ghi",
       "stop": "Dừng",
       "chatTitle": "Bạn đang ghi âm",
-      "chatPost": "Đăng vào chat"
+      "chatPost": "Đăng vào chat",
+      "fixGmailTitle": "Chưa gửi ghi chú",
+      "fixGmailHint": "Gmail đã đăng xuất",
+      "fixSlackTitle": "Ghi chú chưa có trên Slack",
+      "fixSlackHint": "Slack đã đăng xuất"
     },
     "group": {
       "today": "Hôm nay",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Không thấy Sokki trong danh sách?",
     "notListedHow": "Bấm “+” bên dưới danh sách rồi chọn Sokki trong Ứng dụng. Hoặc kéo Sokki từ Finder vào danh sách.",
     "reveal": "Hiện Sokki trong Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Kết nối lại Gmail",
+    "reconnectSlack": "Kết nối lại Slack",
+    "reconnectGoogle": "Kết nối lại Google",
+    "openSystemSettings": "Mở Cài đặt hệ thống",
+    "openWindowsSettings": "Mở Cài đặt Windows",
+    "waiting": "Đang chờ đăng nhập…",
+    "failed": "Đăng nhập không thành công",
+    "openModels": "Mở mô hình",
+    "openSound": "Chọn micrô",
+    "openSettings": "Mở cài đặt"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

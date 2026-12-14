@@ -17,6 +17,7 @@ in `docs/research/`).
 | `meeting-events.md` | How Sokki announces meeting events: which event gets which surface, position, window type, the one row form, the meeting key, timing, wording | Decided 30.11.2026 (Robin: D1 A, D2 B, D3 D, D4 A, D5 D) |
 | `copy.md` | Words on screen: labels name the thing, exact model names, facts as marks and columns, no method notes, no line that restates the list | Decided 03.12.2026 (Robin: "Kill the fluff!") |
 | `audiences.md` | Every surface works for business users and techies: outcome in plain words first, the technical form second and one click away, a plain twin for every technical term, examples from both worlds | Decided 10.12.2026 (Robin: "Bitte auch business user enablen … gilt generell für Sokki") |
+| `fix-in-place.md` | A problem's text has one button that starts exactly the fix (a sign-in, the exact settings pane, the page in Sokki); what failed is done again by itself; a failure nobody saw is announced top right. Checked by `scripts/check-fix-in-place.ts` (merge gate) | Rule decided 14.12.2026 (Robin: "Never do such a flow … It should right there be a one click"); the row's form, option A, waits for Robin's pick |
 | `navigation.md` | A click that leads to another page puts breadcrumbs there, back to where the person came from | Decided 07.12.2026 |
 
 Related rules elsewhere:

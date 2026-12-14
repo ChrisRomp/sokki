@@ -113,7 +113,12 @@ Icons are drawn as SVG in
      from the user's own mailbox in their name: Gmail when connected
      (Settings › Notes by mail › Connect Gmail: Google's consent page,
      only `gmail.send` + `openid email`, loopback + PKCE, refresh token in
-     the Keychain, Disconnect revokes; client id/secret at build time as
+     the Keychain, Disconnect revokes; when Google refuses the token (it
+     ran out or was revoked) the send fails with a button "Gmail
+     verbinden" that starts Google's sign-in at once, on the row top
+     right, the notice and the note's line, and afterwards Sokki sends the
+     notes by itself (`fix.rs`, docs/design/fix-in-place.md, 2026-12-14;
+     test `scripts/night/test-gmail-reconnect.sh`); client id/secret at build time as
      `SOKKI_GOOGLE_CLIENT_ID`/`_SECRET`), else Apple Mail. Through Gmail the
      mail is HTML next to the text (`meeting_mail::html`, since 2026-11-30:
      a card with the Sokki app icon (light bars on a dark square, also on light cards), title, who spoke, summary, decisions with a

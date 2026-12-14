@@ -120,9 +120,38 @@ lines after the cleanup.
   `.command` file didn't run).
 - Secure Keyboard Entry and the oh-my-zsh update file were restored.
 
+## Run 6, 12–13 Dec (no result)
+
+Skipped: the screen was locked from 23:00 until the 03:00 limit.
+
+## Run 7, 13–14 Dec (half a result)
+
+Test app built from `meetings` with the fix (8579c6679). Same dictation.
+
+- **The fix decides right:** Terminal.app, Claude Code in Terminal.app,
+  Ghostty and Terminal.app with Secure Keyboard Entry all logged "Instant
+  paste: not here (a terminal or code editor); pasting once, cleaned". No
+  draft went in.
+- **But nothing reached the terminals:** meanwhile `meetings` gave
+  `SOKKI_TEST_PASTE=<ms>` a second meaning (`paste_tx`, a simulated app that
+  reads the clipboard late and sends no keys). The night test set
+  `SOKKI_TEST_PASTE=1`, so the test app sent no keys. Completeness and
+  "nothing ran" could not be measured (0 executed trivially). Fixed in the
+  test: it now sets `SOKKI_TEST_REAL_PASTE=1`, `test_mic::real_paste` reads
+  only that, and the result script reports `paste=simulated(no-keys-sent)`
+  if it happens again.
+- **The cleanup put the list on one line** in 3 of 4 dictations (same WAV;
+  "1. … 2. … 3. …" in one line, 7 lines in the fourth). In run 5 all of them
+  had 7 lines. This is the cleanup model, not the terminal. Noted here as
+  seen; not followed up in this test.
+- iTerm2: the shell didn't start again (KNOWN_ISSUES N5).
+- Secure Keyboard Entry 0 before and after; oh-my-zsh update file restored
+  byte for byte.
+
 ## Results
 
-Run 5 (numbers only, made-up text).
+Run 5 (numbers only, made-up text). Run 7 confirmed the instant-paste
+decision for all four targets but measured no text (see above).
 
 | Target | Front app | Complete | Words | Executed | Stop → text (s) | Sokki: paste result | Notice shown |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -2863,6 +2863,43 @@ async workflowsInstallSkill() : Promise<Result<string[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Every task from every meeting, newest meeting first.
+ */
+async tasksList() : Promise<Result<TaskRow[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tasks_list") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ticks (`done`) or unticks a task in its meeting's note.
+ */
+async taskSetDone(meetingId: string, text: string, done: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("task_set_done", { meetingId, text, done }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * "Erledigen lassen": hands this one task to the person's Claude Code or
+ * Codex (`agent`), the same run as "Neue Aufgaben" after a meeting
+ * (`sokki workflow tasks`), and returns at once. What it prepares joins
+ * what already waits for the meeting; [`TaskHandOffDone`] says when it
+ * ended.
+ */
+async taskHandOff(meetingId: string, text: string, agent: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("task_hand_off", { meetingId, text, agent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async deleteVoiceProfile(name: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_voice_profile", { name }) };
@@ -3116,6 +3153,18 @@ async dismissNotice(source: NoticeSource, code: NoticeCode) : Promise<void> {
  */
 async dismissOverlayNotice() : Promise<void> {
     await TAURI_INVOKE("dismiss_overlay_notice");
+},
+/**
+ * The button of a notice, of a line on a note, or of the row top right.
+ * Waits for the sign-in, up to 5 minutes.
+ */
+async runFix(fix: Fix) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_fix", { fix }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -3213,6 +3262,30 @@ last_log: string | null }
  * goes back to. The person's own are `meetings.tasks_prompt` and
  * `meetings.tasks_flags_*`.
  */
+/**
+ * One task from one meeting's note, as the index has it.
+ */
+export type TaskRow = { meeting_id: string; meeting_title: string; 
+/**
+ * When the meeting started, RFC 3339.
+ */
+date: string; text: string; owner: string | null; 
+/**
+ * Owned by the person (person id "me").
+ */
+mine: boolean; done: boolean; 
+/**
+ * Where the transcript says it, ms into the meeting.
+ */
+at_ms: number | null; 
+/**
+ * What was said there.
+ */
+quote: string | null; 
+/**
+ * "bis Freitag" as said.
+ */
+due_text: string | null }
 export type TasksDefaults = { 
 /**
  * Sokki's prompt for the app language.
@@ -3687,6 +3760,40 @@ count: number;
  * Sokki fixes it already (`typo_fixes`)
  */
 fixed: boolean }
+/**
+ * A page of Sokki's own window (the sidebar's sections, `Sidebar.tsx`).
+ */
+export type AppSection = "models" | 
+/**
+ * The microphone and sounds.
+ */
+"sound" | "settings"
+/**
+ * What one button does to end a problem.
+ */
+export type Fix = 
+/**
+ * Google's sign-in for sending through Gmail, at once; afterwards the
+ * notes that weren't sent go out.
+ */
+{ kind: "reconnect_gmail" } | 
+/**
+ * Slack's sign-in; afterwards the huddle notes that weren't posted are.
+ */
+{ kind: "reconnect_slack" } | 
+/**
+ * Google's sign-in for one calendar account.
+ */
+{ kind: "reconnect_google_calendar"; email: string } | 
+/**
+ * The computer's settings, at the exact pane.
+ */
+{ kind: "system_settings"; pane: SystemPane } | 
+/**
+ * Sokki's window at the page where the choice is (a model, a
+ * microphone): from the overlay or the tray too.
+ */
+{ kind: "open_section"; section: AppSection }
 export type FixWord = { id: string; from: string; to: string; 
 /**
  * Only this place; `None`: everywhere in this meeting.
@@ -4061,6 +4168,12 @@ source_app: string | null; title: string | null; note_path: string | null; speak
  * the summary model was offline). The error text is in the log.
  */
 warnings: string[]; 
+/**
+ * The button for a warning, keyed by its line: the line said what's
+ * wrong, the button fixes it right there (`crate::fix`, such as "Gmail
+ * verbinden" under "Notes not sent: Gmail is no longer connected.").
+ */
+warning_fixes?: Partial<{ [key in string]: Fix }>; 
 /**
  * Set while the note lacks a summary that should be there.
  */
@@ -5131,11 +5244,16 @@ detail: string | null;
  * When the failure ends by itself (Unix seconds), such as a usage
  * limit's reset; the frontend shows it in the person's time format.
  */
-resets_at: number | null }
+resets_at: number | null; 
+/**
+ * The one button that ends the problem, right in the notice
+ * (`crate::fix`, docs/design/fix-in-place.md).
+ */
+fix: Fix | null }
 /**
  * The frontend maps each code to its text in `src/lib/notices.ts`.
  */
-export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | "PasteUnconfirmed" | "NoMicrophone" | "MicrophoneSilent" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed" | "MeetingStartFailed" | "MeetingStopFailed" | "HookFailed" | "HooksConfigInvalid" | "CliSignedOut" | "CliLimitReached" | "CliFailed" | "SummaryWaiting" | "ScreenNotRecorded"
+export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | "PasteUnconfirmed" | "NoMicrophone" | "MicrophoneSilent" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed" | "MeetingStartFailed" | "MeetingStopFailed" | "HookFailed" | "HooksConfigInvalid" | "CliSignedOut" | "CliLimitReached" | "CliFailed" | "SummaryWaiting" | "ScreenNotRecorded" | "NotesNotSent" | "SlackNotPosted"
 export type NoticeLevel = 
 /**
  * Nothing came out, or Sokki can't do its job.
@@ -5150,7 +5268,7 @@ export type NoticeLevel =
  * overlay: a file job finishes while the user is doing something else, and
  * `Model` is a switch the user made in Settings or the tray.
  */
-export type NoticeSource = "dictation" | "file" | "model" | "meeting" | "hooks" | "screen"
+export type NoticeSource = "dictation" | "file" | "model" | "meeting" | "hooks" | "screen" | "mail" | "slack"
 export type NoticesChanged = { 
 /**
  * Every active notice, newest first.
@@ -5296,6 +5414,15 @@ lines: number[];
  */
 start_s: number[] }
 export type SummaryRedo = "running" | "done" | "failed"
+/**
+ * A pane of the computer's own settings that Sokki opens exactly
+ * (`x-apple.systempreferences:` on macOS, `ms-settings:` on Windows).
+ */
+export type SystemPane = "calendars" | 
+/**
+ * macOS: control of other apps (Apple Mail).
+ */
+"automation" | "microphone" | "screen_recording" | "accessibility"
 export type SummaryMissing = 
 /**
  * The language model wasn't ready; the summary is added once it is.

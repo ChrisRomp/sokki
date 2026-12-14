@@ -209,6 +209,7 @@ mod tests {
             note_path: None,
             speakers: Vec::new(),
             warnings: Vec::new(),
+            warning_fixes: Default::default(),
             summary_missing: None,
             audio_deleted: false,
             samples_until: None,

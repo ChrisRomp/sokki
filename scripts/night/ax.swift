@@ -9,6 +9,8 @@
 //   ax <pid> press <label> [seconds]  presses the element through Accessibility:
 //                                     no mouse, the window stays where it is
 //   ax <pid> set <label> <text>       sets a text field's value, no keyboard
+//   ax <pid> close <label> [seconds]  closes the window that holds the label with
+//                                     its close button, through Accessibility
 //   ax <pid> dump                     prints every label in the window (debugging)
 //   ax <pid> winsize                  prints the first window's width and height
 //   ax <pid> resize <w> <h>           resizes the first window, no mouse
@@ -18,7 +20,8 @@
 //   ax focused                        prints the front app's bundle id, the focused field's
 //                                     value and its selected text, tab-separated
 // A label matches an element's title, description or value, exactly; with
-// a trailing "*" it matches as a prefix; "AXCheckBox=Label" also needs the role. click, type and key move the real
+// a trailing "*" it matches as a prefix; "in:Marker|Label" looks only in the
+// window that holds Marker; "AXCheckBox=Label" also needs the role. click, type and key move the real
 // mouse and keyboard: run those ONLY when nobody uses the Mac (night run).
 // press and set work in the background, also while Robin works. Needs
 // Accessibility for the caller.
@@ -59,7 +62,21 @@ func matches(_ e: AXUIElement, _ label: String) -> Bool {
 
 func find(_ pid: pid_t, _ label: String) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
-    var queue: [(AXUIElement, Int)] = ((attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).map { ($0, 0) }
+    var windows = (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    var label = label
+    // "in:Marker|Label": only in the window that holds an element labelled
+    // Marker (the row top right and the main window can have the same
+    // button).
+    if label.hasPrefix("in:"), let bar = label.firstIndex(of: "|") {
+        let marker = String(label[label.index(label.startIndex, offsetBy: 3)..<bar])
+        label = String(label[label.index(after: bar)...])
+        windows = windows.filter { findIn([$0], marker) != nil }
+    }
+    return findIn(windows, label)
+}
+
+func findIn(_ roots: [AXUIElement], _ label: String) -> AXUIElement? {
+    var queue: [(AXUIElement, Int)] = roots.map { ($0, 0) }
     var seen = 0
     while !queue.isEmpty && seen < 20_000 {
         let (e, depth) = queue.removeFirst()
@@ -193,6 +210,19 @@ case "press":
         usleep(250_000)
     } while Date() < end
     fail("could not press \(label): \(last)")
+case "close":
+    // The window that holds `label`, by its own close button (a person's
+    // click on the red dot; Sokki hides the window, the app goes on).
+    guard waitFor(pid, label, secs, present: true) else { fail("not found: \(label)") }
+    let app = AXUIElementCreateApplication(pid)
+    let wins = ((attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).filter { findIn([$0], label) != nil }
+    guard let w = wins.first else { fail("no window holds \(label)") }
+    if let b = attr(w, kAXCloseButtonAttribute) {
+        let r = AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString)
+        if r == .success { exit(0) }
+        fail("could not press the close button: \(r.rawValue)")
+    }
+    fail("the window has no close button")
 case "set":
     guard args.count == 4 else { fail("usage: ax <pid> set <label> <text>") }
     guard waitFor(pid, label, 5, present: true), let e = find(pid, label) else {

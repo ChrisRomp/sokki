@@ -131,7 +131,14 @@ function App() {
     const open = (e: Event) =>
       setCurrentSection((e as CustomEvent<SidebarSection>).detail);
     window.addEventListener("sokki-open-section", open);
-    return () => window.removeEventListener("sokki-open-section", open);
+    // A fix's button from the overlay or a notice (src-tauri/src/fix.rs).
+    const off = listen<SidebarSection>("open-section", (e) =>
+      setCurrentSection(e.payload),
+    );
+    return () => {
+      window.removeEventListener("sokki-open-section", open);
+      void off.then((f) => f());
+    };
   }, []);
   // The dictionary pill's "Bearbeiten …": the Wörterbuch, with the word in
   // its field.

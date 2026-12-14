@@ -267,7 +267,7 @@ fn para(l: &str) -> Option<Para> {
     })
 }
 
-fn task(line: &str) -> Option<Task> {
+pub(crate) fn task(line: &str) -> Option<Task> {
     let l = line.trim_start();
     let (done, rest) = if let Some(r) = l.strip_prefix("- [ ] ") {
         (false, r)

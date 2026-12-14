@@ -88,6 +88,90 @@ pub enum Kind {
     /// nimmst auf", one button "Im Zoom-Chat mitteilen" ("post"), the gear
     /// ("settings"), the X ("no"). No answer posts nothing.
     ChatNotice,
+    /// Something Sokki did by itself failed and one click fixes it
+    /// (`crate::fix`, docs/design/fix-in-place.md): "Notizen nicht
+    /// gesendet", one button ("fix"), the X ("close"). No bar: it stays
+    /// until answered, the fix came by another way, or an hour passed.
+    Fix(FixRow),
+}
+
+/// What a fix row is about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FixRow {
+    /// The notes didn't go out: Gmail's sign-in ran out.
+    GmailNotesNotSent,
+    /// The huddle notes weren't posted: Slack's sign-in ran out.
+    SlackNotPosted,
+}
+
+impl FixRow {
+    fn what(self) -> &'static str {
+        match self {
+            Self::GmailNotesNotSent => "gmail_notes",
+            Self::SlackNotPosted => "slack_notes",
+        }
+    }
+
+    pub fn fix(self) -> crate::fix::Fix {
+        match self {
+            Self::GmailNotesNotSent => crate::fix::Fix::ReconnectGmail,
+            Self::SlackNotPosted => crate::fix::Fix::ReconnectSlack,
+        }
+    }
+}
+
+/// How long a fix row stays without an answer. The notice stays after it.
+const FIX_ROW_FOR: Duration = Duration::from_secs(3600);
+
+/// A fix row is up or waiting to come up: a second failure doesn't add one.
+static FIX_ROW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Shows the fix row top right, also with Sokki's window closed (Robin,
+/// 2026-12-14: "open a popup and pull the user's attentions to this"), and
+/// runs the fix on its button. Never pushes away a question that is up (a
+/// call starting): waits for it, up to 10 minutes. Blocks: call it on its
+/// own thread.
+pub fn ask_fix(app: &AppHandle, row: FixRow) {
+    use std::sync::atomic::Ordering;
+    if FIX_ROW.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let free_by = Instant::now() + Duration::from_secs(600);
+    while PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .kind
+        .is_some()
+        && Instant::now() < free_by
+    {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let shown_at = Instant::now();
+    let (shown, answer) = ask_checked(app, Kind::Fix(row), "", FIX_ROW_FOR);
+    FIX_ROW.store(false, Ordering::SeqCst);
+    if !shown {
+        return;
+    }
+    log::info!(
+        "Fix row {:?}: answered {:?} after {:.1} s",
+        row,
+        answer.as_deref().unwrap_or("nothing"),
+        shown_at.elapsed().as_secs_f32()
+    );
+    if answer.as_deref() == Some("fix") {
+        let _ = crate::fix::run(app, &row.fix());
+    }
+}
+
+/// Takes a fix row off the screen: what it asked for came by another way
+/// (the button in the window, in Settings).
+pub fn withdraw_fix() {
+    let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(p.kind, Some(Kind::Fix(_))) && p.answer.is_none() {
+        log::info!("Fix row withdrawn: fixed elsewhere");
+        p.answer = Some("gone".into());
+        ANSWERED.notify_all();
+    }
 }
 
 /// Shows the window and waits for the answer, at most `timeout`. `None`
@@ -134,6 +218,13 @@ pub fn ask_checked(
         // One row like "Call beendet" (canvas Chat-Zeile-3, Robin's pick
         // 2026-12-07).
         Kind::ChatNotice => (format!("kind=chat&secs={secs}"), ROW_WIDTH, ROW_HEIGHT),
+        // One row like "Call beendet", without a bar (canvas
+        // "Offen · Abmeldung beheben", A).
+        Kind::Fix(row) => (
+            format!("kind=fix&what={}&secs=0", row.what()),
+            ROW_WIDTH,
+            ROW_HEIGHT,
+        ),
     };
     let url = format!(
         "src/meeting-prompt/index.html?{query}&app={}",
@@ -471,6 +562,12 @@ mod tests {
         // The chat question isn't one either: the key stops the recording.
         reset(Some(Kind::ChatNotice));
         assert!(!answer_by_key());
+        // Nor a fix row: the key stays the meeting key.
+        reset(Some(Kind::Fix(FixRow::GmailNotesNotSent)));
+        assert!(!answer_by_key());
+        withdraw_fix();
+        assert_eq!(PENDING.lock().unwrap().answer.as_deref(), Some("gone"));
+        reset(Some(Kind::ChatNotice));
         // Withdrawn: only the question of that kind, only unanswered.
         withdraw(Kind::Ended);
         assert!(PENDING.lock().unwrap().answer.is_none());

@@ -14,6 +14,7 @@ import {
   Search,
   Lightbulb,
   Zap,
+  ListChecks,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands } from "@/bindings";
@@ -34,6 +35,7 @@ import {
   SearchPage,
   CoachPage,
   WorkflowsPage,
+  TasksPage,
 } from "./settings";
 
 /** Sokki's "Sponsor" entry: sokki.org/sponsor/ sells the supporter licences (Paddle). */
@@ -64,8 +66,9 @@ const SOKKI_ORDER: SidebarSection[][] = [
   // Notizen is the door under Meetings. "Deine Daten" left on 7.12.: its
   // buttons are in Settings › Daten & Teilen. Personen and Wörterbuch are
   // pages of Einstellungen (Leiste 1, Robin 2026-12-08). Coach last,
-  // Workflows above it (Robin 2026-12-08).
-  ["search", "meetings", "workflows", "coach"],
+  // Workflows above it (Robin 2026-12-08). Aufgaben under Meetings, the
+  // tasks of all meetings in one place (user feedback, Robin 2026-12-10).
+  ["search", "meetings", "tasks", "workflows", "coach"],
   ["settings", "models"],
   ["debug"],
 ];
@@ -109,6 +112,14 @@ export const SECTIONS_CONFIG = {
     icon: Mic,
     component: MeetingsSettings,
     // Meetings record the system audio: macOS and Windows (lib/platform.ts).
+    enabled: () => hasMeetings(platform()),
+  },
+  // Every task from every meeting: tick off, hand to an agent, approve
+  // what it prepared (design 1 + standard A, Robin 2026-12-10).
+  tasks: {
+    labelKey: "tasks.title",
+    icon: ListChecks,
+    component: TasksPage,
     enabled: () => hasMeetings(platform()),
   },
   // Patterns from the meetings (crate::coach).

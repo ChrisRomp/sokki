@@ -8,6 +8,7 @@ import {
   type MailSetup,
   type MeetingSettings,
 } from "@/bindings";
+import { FixButton } from "@/lib/fix";
 import { useSettings } from "../../../hooks/useSettings";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { SettingContainer } from "../../ui/SettingContainer";
@@ -199,7 +200,13 @@ const MailSettingsBox: React.FC<{
         grouped
       />
       {on && problem && (
-        <p className="px-4 pb-3 text-[12.5px] text-error">{problem}</p>
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-3 text-[12.5px] text-error">
+          {problem}
+          {/* The exact pane, one click (docs/design/fix-in-place.md). */}
+          {setup?.calendar !== "allowed" && !windows && (
+            <FixButton fix={{ kind: "system_settings", pane: "calendars" }} />
+          )}
+        </p>
       )}
       {on && (
         <ToggleSwitch

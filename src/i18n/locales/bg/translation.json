@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Резюмето на среща чака свободна памет. Отворете срещата, за да опитате сега или да го напишете с Claude Code или Codex.",
     "screenNotRecordedTitle": "Екранът не е записан",
     "screenNotRecordedNotAllowed": "Sokki още няма право да записва екрана. Срещата се записва без него.",
-    "screenNotRecorded": "Срещата се записва без екрана."
+    "screenNotRecorded": "Срещата се записва без екрана.",
+    "notesNotSentTitle": "Бележките не са изпратени",
+    "slackNotPostedTitle": "Бележките не са в Slack",
+    "notesNotSentGmail": "Gmail е излязъл. Влезте отново и Sokki ще ги изпрати.",
+    "notesNotSentMail": "Sokki не може да управлява Mail. Разрешете и изпратете отново.",
+    "notesNotSentCalendar": "Sokki не може да чете календара. Разрешете и изпратете отново.",
+    "slackNotPosted": "Slack е излязъл. Влезте отново и Sokki ще ги публикува."
   },
   "notices": {
     "errorOne": "{{n}} грешка",
@@ -1454,7 +1460,11 @@
       "keep": "Продължи записа",
       "stop": "Спри",
       "chatTitle": "Записваш",
-      "chatPost": "Публикувай в чата"
+      "chatPost": "Публикувай в чата",
+      "fixGmailTitle": "Бележките не са изпратени",
+      "fixGmailHint": "Gmail е излязъл",
+      "fixSlackTitle": "Бележките не са в Slack",
+      "fixSlackHint": "Slack е излязъл"
     },
     "group": {
       "today": "Днес",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Sokki липсва в списъка?",
     "notListedHow": "Щракнете „+“ под списъка и изберете Sokki в „Програми“. Или плъзнете Sokki от Finder в списъка.",
     "reveal": "Покажи Sokki във Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Свържи Gmail отново",
+    "reconnectSlack": "Свържи Slack отново",
+    "reconnectGoogle": "Свържи Google отново",
+    "openSystemSettings": "Отвори Системни настройки",
+    "openWindowsSettings": "Отвори Настройки на Windows",
+    "waiting": "Изчакване на влизането…",
+    "failed": "Влизането не успя",
+    "openModels": "Отвори моделите",
+    "openSound": "Избери микрофон",
+    "openSettings": "Отвори настройките"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

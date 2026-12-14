@@ -40,6 +40,9 @@ stop = stop_ms / 1000
 r["sokki_s"] = after
 ret = re.search(r"Test mode, paste (?:returned: |outcome )(\S+)", log)
 r["paste"] = ret.group(1).strip().replace(" ", "") if ret else "?"
+if "simulated app reads the clipboard" in log:
+    # SOKKI_TEST_PASTE=<ms> (paste_tx): no keys were sent, run 7 (13.12.)
+    r["paste"] = "simulated(no-keys-sent)"
 r["lines"] = text.count("\n") + 1
 want = words(text)
 

@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "某個會議的摘要正在等待可用記憶體。開啟會議可立即重試，或用 Claude Code 或 Codex 產生。",
     "screenNotRecordedTitle": "未錄製螢幕",
     "screenNotRecordedNotAllowed": "Sokki 還不能錄製螢幕。會議在沒有螢幕的情況下錄製。",
-    "screenNotRecorded": "會議將不含螢幕錄製。"
+    "screenNotRecorded": "會議將不含螢幕錄製。",
+    "notesNotSentTitle": "筆記未傳送",
+    "slackNotPostedTitle": "筆記未發佈到 Slack",
+    "notesNotSentGmail": "Gmail 已登出。重新登入後，Sokki 會傳送它們。",
+    "notesNotSentMail": "Sokki 無權控制「郵件」。請允許後重新傳送。",
+    "notesNotSentCalendar": "Sokki 無權讀取行事曆。請允許後重新傳送。",
+    "slackNotPosted": "Slack 已登出。重新登入後，Sokki 會發佈它們。"
   },
   "notices": {
     "errorOne": "{{n}} 個錯誤",
@@ -1454,7 +1460,11 @@
       "keep": "繼續錄製",
       "stop": "停止",
       "chatTitle": "正在錄音",
-      "chatPost": "發到聊天"
+      "chatPost": "發到聊天",
+      "fixGmailTitle": "筆記未傳送",
+      "fixGmailHint": "Gmail 已登出",
+      "fixSlackTitle": "筆記不在 Slack",
+      "fixSlackHint": "Slack 已登出"
     },
     "group": {
       "today": "今天",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "清單裡沒有 Sokki？",
     "notListedHow": "按一下清單下方的「+」，在「應用程式」中選擇 Sokki。或從 Finder 把 Sokki 拖進清單。",
     "reveal": "在 Finder 中顯示 Sokki"
+  },
+  "fix": {
+    "reconnectGmail": "重新連接 Gmail",
+    "reconnectSlack": "重新連接 Slack",
+    "reconnectGoogle": "重新連接 Google",
+    "openSystemSettings": "打開系統設定",
+    "openWindowsSettings": "打開 Windows 設定",
+    "waiting": "正在等待登入…",
+    "failed": "登入未成功",
+    "openModels": "打開模型",
+    "openSound": "選擇麥克風",
+    "openSettings": "打開設定"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

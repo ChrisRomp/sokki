@@ -1115,7 +1115,13 @@
     "summaryWaitingMemory": "Ett mötes sammanfattning väntar på ledigt minne. Öppna mötet för att försöka nu eller skriva den med Claude Code eller Codex.",
     "screenNotRecordedTitle": "Skärmen spelades inte in",
     "screenNotRecordedNotAllowed": "Sokki får inte spela in skärmen än. Mötet spelas in utan den.",
-    "screenNotRecorded": "Mötet spelas in utan skärmen."
+    "screenNotRecorded": "Mötet spelas in utan skärmen.",
+    "notesNotSentTitle": "Anteckningar inte skickade",
+    "slackNotPostedTitle": "Anteckningar inte i Slack",
+    "notesNotSentGmail": "Gmail är utloggat. Logga in igen så skickar Sokki dem.",
+    "notesNotSentMail": "Sokki får inte styra Mail. Tillåt det och skicka igen.",
+    "notesNotSentCalendar": "Sokki får inte läsa kalendern. Tillåt det och skicka igen.",
+    "slackNotPosted": "Slack är utloggat. Logga in igen så publicerar Sokki dem."
   },
   "notices": {
     "errorOne": "{{n}} fel",
@@ -1454,7 +1460,11 @@
       "keep": "Fortsätt spela in",
       "stop": "Stoppa",
       "chatTitle": "Du spelar in",
-      "chatPost": "Skriv det i chatten"
+      "chatPost": "Skriv det i chatten",
+      "fixGmailTitle": "Anteckningar inte skickade",
+      "fixGmailHint": "Gmail är utloggat",
+      "fixSlackTitle": "Anteckningar inte i Slack",
+      "fixSlackHint": "Slack är utloggat"
     },
     "group": {
       "today": "I dag",
@@ -2299,7 +2309,8 @@
     "inTerminal": "In the Terminal:",
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
-    "log": "Log"
+    "log": "Log",
+    "reviewOnTasks": "Review {{count}} › Tasks"
   },
   "notesSpace": {
     "back": "Sokki",
@@ -2430,5 +2441,48 @@
     "notListed": "Saknas Sokki i listan?",
     "notListedHow": "Klicka på ”+” under listan och välj Sokki i Program. Eller dra Sokki från Finder till listan.",
     "reveal": "Visa Sokki i Finder"
+  },
+  "fix": {
+    "reconnectGmail": "Anslut Gmail igen",
+    "reconnectSlack": "Anslut Slack igen",
+    "reconnectGoogle": "Anslut Google igen",
+    "openSystemSettings": "Öppna Systeminställningar",
+    "openWindowsSettings": "Öppna Windows-inställningar",
+    "waiting": "Väntar på inloggningen…",
+    "failed": "Inloggningen fungerade inte",
+    "openModels": "Öppna modeller",
+    "openSound": "Välj mikrofon",
+    "openSettings": "Öppna inställningar"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "subtitle": "From all meetings, newest first.",
+    "filter": {
+      "open": "Open",
+      "all": "All",
+      "done": "Done"
+    },
+    "none": "No open tasks. When a meeting names one, it shows up here.",
+    "noneDone": "Nothing ticked off yet.",
+    "untitled": "Meeting",
+    "openNote": "Note",
+    "me": "Me",
+    "jump": "Open the transcript here",
+    "handOff": "Get it done",
+    "prepareWith": "Prepare with {{agent}}",
+    "prepareWithSub": "Runs in the background; you check it here before anything is sent",
+    "running": "{{agent}} is on it …",
+    "handOffFailed": "The agent couldn't prepare this task",
+    "prepared": "Prepared by {{agent}} · waits for you",
+    "standard": {
+      "label": "New tasks:",
+      "nothing": "Do nothing",
+      "prepareWith": "Prepare with {{agent}}",
+      "question": "What should happen to new tasks?",
+      "nothingSub": "You tick them off yourself · default",
+      "prepareSub": "Runs in the background after each meeting, you check here before sending · {{cmd}}",
+      "notInstalled": "Not installed on this Mac",
+      "footnote": "Only your own tasks. “Get it done” on a single task always works. Same switch as Workflows › Get my tasks done."
+    }
   }
 }

@@ -60,6 +60,8 @@ use tauri::{AppHandle, Manager};
 
 use super::calendar::{self, CalendarAccess};
 use super::store::{Mailed, MeetingRecord, MeetingStatus, MeetingStore};
+use crate::fix::{self, Fix, SystemPane};
+use crate::notices::{Notice, NoticeCode, NoticeSource};
 
 const OBJECTIONS_FILE: &str = "mail_objections.json";
 
@@ -511,8 +513,8 @@ fn send_error_text(app: &AppHandle, e: &SendError) -> String {
         ),
         SendError::SignIn => say(
             app,
-            "Gmail ist nicht mehr verbunden. Verbinde es in den Einstellungen neu.",
-            "Gmail is no longer connected. Connect it again in Settings.",
+            "Gmail ist nicht mehr verbunden.",
+            "Gmail is no longer connected.",
         ),
     }
 }
@@ -527,40 +529,59 @@ fn send_error_text(app: &AppHandle, e: &SendError) -> String {
         ),
         SendError::NotAllowed => say(
             app,
-            "Sokki darf Mail nicht steuern. Erlaube es unter Systemeinstellungen › Datenschutz & Sicherheit › Automation.",
-            "Sokki may not control Mail. Allow it in System Settings › Privacy & Security › Automation.",
+            "Sokki darf Mail nicht steuern.",
+            "Sokki may not control Mail.",
         ),
         SendError::Timeout => say(app, "Mail hat nicht geantwortet.", "Mail did not answer."),
-        SendError::Failed(m) => format!("{} {m}", say(app, "Mail konnte nicht senden:", "Mail could not send:")),
-        SendError::Unsupported => say(app, "Senden geht hier nicht.", "Sending is not available here."),
+        SendError::Failed(m) => format!(
+            "{} {m}",
+            say(app, "Mail konnte nicht senden:", "Mail could not send:")
+        ),
+        SendError::Unsupported => say(
+            app,
+            "Senden geht hier nicht.",
+            "Sending is not available here.",
+        ),
         SendError::SignIn => say(
             app,
-            "Gmail ist nicht mehr verbunden. Verbinde es in den Einstellungen neu.",
-            "Gmail is no longer connected. Connect it again in Settings.",
+            "Gmail ist nicht mehr verbunden.",
+            "Gmail is no longer connected.",
         ),
     }
 }
 
 fn problem_text(app: &AppHandle, p: MailProblem) -> String {
     match p {
-        MailProblem::NoSummary => say(app, "Die Notiz hat noch keine Zusammenfassung.", "The note has no summary yet."),
+        MailProblem::NoSummary => say(
+            app,
+            "Die Notiz hat noch keine Zusammenfassung.",
+            "The note has no summary yet.",
+        ),
         MailProblem::CalendarNotAsked | MailProblem::CalendarDenied if cfg!(windows) => say(
             app,
-            "Sokki liest noch keinen Kalender. Verbinde Outlook oder Google unter Einstellungen › Meetings.",
-            "Sokki doesn't read a calendar yet. Connect Outlook or Google in Settings › Meetings.",
+            "Sokki liest noch keinen Kalender. Verbinde Outlook oder Google.",
+            "Sokki doesn't read a calendar yet. Connect Outlook or Google.",
         ),
         MailProblem::CalendarNotAsked | MailProblem::CalendarDenied => say(
             app,
-            "Sokki darf den Kalender nicht lesen. Erlaube es unter Systemeinstellungen › Datenschutz & Sicherheit › Kalender.",
-            "Sokki may not read the calendar. Allow it in System Settings › Privacy & Security › Calendars.",
+            "Sokki darf den Kalender nicht lesen.",
+            "Sokki may not read the calendar.",
         ),
-        MailProblem::NoEvent => say(app, "Kein Kalendertermin zu diesem Meeting.", "No calendar event for this meeting."),
+        MailProblem::NoEvent => say(
+            app,
+            "Kein Kalendertermin zu diesem Meeting.",
+            "No calendar event for this meeting.",
+        ),
         MailProblem::NoPeople => say(
             app,
             "Noch hat niemand, der gesprochen hat, Namen und Adresse. Benenne die Sprecher.",
             "Nobody who spoke has a name and an address yet. Name the speakers.",
         ),
-        MailProblem::NoRecipients => say(app, "Niemand zum Anschreiben im Termin.", "Nobody in the event to send to."),
+        MailProblem::NoRecipients => say(
+            app,
+            "Niemand zum Anschreiben im Termin.",
+            "Nobody in the event to send to.",
+        ),
     }
 }
 
@@ -576,7 +597,15 @@ pub fn send(app: &AppHandle, id: &str, auto: bool) -> Result<Mailed, String> {
             super::emit_changed(app, id);
         }
     }
-    send_inner(app, id, auto, None).map_err(|f| f.text)
+    send_inner(app, id, auto, None).map_err(|f| match f.fix {
+        // A sign-in ran out: the line with its button on the note, the
+        // notice with the same button in the window.
+        Some(_) => {
+            failed_with_fix(app, id, &f);
+            SHOWN_AS_NOTICE.to_string()
+        }
+        _ => f.text,
+    })
 }
 
 /// "Nicht senden": the automatic mail of meeting `id` doesn't go out. The
@@ -672,10 +701,12 @@ pub fn send_prepared(
 }
 
 /// Why a send didn't happen. `skip`: nothing to send or not allowed (a
-/// declined prompt, no event); quiet for the automatic send.
+/// declined prompt, no event); quiet for the automatic send. `fix`: the
+/// one button that ends it (docs/design/fix-in-place.md).
 struct Fail {
     skip: bool,
     text: String,
+    fix: Option<Fix>,
 }
 
 impl Fail {
@@ -683,12 +714,14 @@ impl Fail {
         Self {
             skip: true,
             text: text.into(),
+            fix: None,
         }
     }
     fn error(text: impl Into<String>) -> Self {
         Self {
             skip: false,
             text: text.into(),
+            fix: None,
         }
     }
     fn send(app: &AppHandle, e: &SendError) -> Self {
@@ -699,9 +732,62 @@ impl Fail {
         Self {
             skip,
             text: send_error_text(app, e),
+            fix: send_error_fix(app, e),
+        }
+    }
+    fn problem(app: &AppHandle, p: MailProblem) -> Self {
+        Self {
+            fix: problem_fix(app, p),
+            ..Self::skip(problem_text(app, p))
         }
     }
 }
+
+/// The button for a failed send: Google's sign-in when Gmail's ran out,
+/// the Automation pane when macOS keeps Sokki from Mail.
+fn send_error_fix(app: &AppHandle, e: &SendError) -> Option<Fix> {
+    match e {
+        SendError::SignIn => fix::doable(app, Fix::ReconnectGmail),
+        SendError::NotAllowed if cfg!(target_os = "macos") => fix::doable(
+            app,
+            Fix::SystemSettings {
+                pane: SystemPane::Automation,
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// The button for a problem: the Calendars pane when the calendar was
+/// declined (macOS); on Windows, which has no calendar of its own to allow,
+/// Sokki's settings, where Outlook or Google is connected.
+fn problem_fix(app: &AppHandle, p: MailProblem) -> Option<Fix> {
+    match p {
+        MailProblem::CalendarNotAsked | MailProblem::CalendarDenied if cfg!(windows) => {
+            fix::doable(
+                app,
+                Fix::OpenSection {
+                    section: fix::AppSection::Settings,
+                },
+            )
+        }
+        MailProblem::CalendarNotAsked | MailProblem::CalendarDenied
+            if cfg!(target_os = "macos") =>
+        {
+            fix::doable(
+                app,
+                Fix::SystemSettings {
+                    pane: SystemPane::Calendars,
+                },
+            )
+        }
+        _ => None,
+    }
+}
+
+/// What a command returns when the failure is already on screen as a
+/// notice with its button: the window shows no second toast for it.
+pub const SHOWN_AS_NOTICE: &str = "shown_as_notice";
 
 /// `only`: send to these addresses alone ([`send_to`]).
 fn send_inner(
@@ -782,7 +868,7 @@ fn send_inner(
     }
     let p = plan(app, &r, true);
     if let Some(problem) = p.problem {
-        return Err(Fail::skip(problem_text(app, problem)));
+        return Err(Fail::problem(app, problem));
     }
     let (Some(event), Some(composed)) = (p.event, p.composed) else {
         return Err(Fail::skip(problem_text(app, MailProblem::NoEvent)));
@@ -920,6 +1006,7 @@ fn send_inner(
     };
     let _ = store.update(id, |r| r.mailed = Some(mailed.clone()));
     super::emit_changed(app, id);
+    crate::notices::clear(app, NoticeSource::Mail);
     // Counts and reasons only: attendees' addresses stay out of the log.
     log::info!(
         "Meeting {id}: notes mailed{} through {via} to {} address(es){}{} in {:.1} s ({} in the event, left out: {})",
@@ -1082,19 +1169,95 @@ fn send_auto(app: &AppHandle, id: &str) {
         }
         Err(f) => {
             log::warn!("Meeting {id}: notes not mailed: {}", f.text);
-            let line = format!(
-                "{} {}",
-                say(app, "Notizen nicht gesendet:", "Notes not sent:"),
-                f.text
-            );
-            let _ = app.state::<Arc<MeetingStore>>().update(id, |r| {
-                if !r.warnings.contains(&line) {
-                    r.warnings.push(line.clone());
-                }
-            });
-            super::emit_changed(app, id);
+            failed_with_fix(app, id, &f);
         }
     }
+}
+
+/// The line "Notes not sent: …" on the note, with its button when there is
+/// one; and, for a button, the notice and the row top right, so the person
+/// learns of it at once, also with the window closed (Robin, 2026-12-14:
+/// "Sokki should tell the user proactively when a summary cannot be sent
+/// … open a popup and pull the user's attentions to this").
+fn failed_with_fix(app: &AppHandle, id: &str, f: &Fail) {
+    let line = format!(
+        "{} {}",
+        say(app, "Notizen nicht gesendet:", "Notes not sent:"),
+        f.text
+    );
+    let store = app.state::<Arc<MeetingStore>>().inner().clone();
+    let _ = store.update(id, |r| {
+        if !r.warnings.contains(&line) {
+            r.warnings.push(line.clone());
+        }
+        match &f.fix {
+            Some(fix) => {
+                r.warning_fixes.insert(line.clone(), fix.clone());
+            }
+            None => {
+                r.warning_fixes.remove(&line);
+            }
+        }
+    });
+    super::emit_changed(app, id);
+    let Some(fix) = f.fix.clone() else { return };
+    let title = store.get(id).and_then(|r| r.title);
+    crate::notices::raise_without_overlay(
+        app,
+        Notice::new(NoticeCode::NotesNotSent, NoticeSource::Mail)
+            .with_detail(title)
+            .with_fix(app, Some(fix.clone())),
+    );
+    if matches!(fix, Fix::ReconnectGmail) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            super::prompt::ask_fix(&app, super::prompt::FixRow::GmailNotesNotSent)
+        });
+    }
+}
+
+/// Gmail's sign-in is back ([`crate::fix::after_fixed`]): the lines that
+/// waited for it go, and every recent meeting whose notes didn't go out
+/// because of it is sent now, one after the other, in the background.
+pub fn retry_after_fix(app: &AppHandle, fix: &Fix) {
+    let store = app.state::<Arc<MeetingStore>>().inner().clone();
+    let mut waiting = Vec::new();
+    for r in store.list() {
+        let lines: Vec<String> = r
+            .warning_fixes
+            .iter()
+            .filter(|(_, f)| *f == fix)
+            .map(|(l, _)| l.clone())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let _ = store.update(&r.id, |r| {
+            r.warnings.retain(|w| !lines.contains(w));
+            for l in &lines {
+                r.warning_fixes.remove(l);
+            }
+        });
+        super::emit_changed(app, &r.id);
+        if r.mailed.is_none() && !r.mail_held {
+            waiting.push(r.id.clone());
+        }
+    }
+    if waiting.is_empty() {
+        return;
+    }
+    log::info!(
+        "Gmail is back: sending the notes of {} meeting(s) that waited for it",
+        waiting.len()
+    );
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("mail-retry".into())
+        .spawn(move || {
+            for id in waiting {
+                send_auto(&app, &id);
+            }
+        });
 }
 
 /// Where sending stands, for Settings: calendar access and Mail's accounts.

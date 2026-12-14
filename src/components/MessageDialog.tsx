@@ -74,6 +74,14 @@ export const MessageDialog: React.FC<{ firstStart: boolean }> = ({
           name: entry?.name ?? catalogId,
         }),
         level: "warning",
+        // Where to try again, one click (docs/design/fix-in-place.md).
+        action: {
+          label: t("fix.openModels"),
+          onClick: () =>
+            window.dispatchEvent(
+              new CustomEvent("sokki-open-section", { detail: "models" }),
+            ),
+        },
       });
   };
 

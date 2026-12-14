@@ -94,15 +94,14 @@ pub fn active() -> bool {
     *ACTIVE.get_or_init(|| path().is_some())
 }
 
-/// `SOKKI_TEST_REAL_PASTE=1` (or `SOKKI_TEST_PASTE=1`,
-/// `scripts/night/test-terminal-dictation.sh`): the test dictation is pasted
-/// into the app in front, not only logged, and the instant paste decides for
-/// that app as it would outside test mode.
+/// `SOKKI_TEST_REAL_PASTE=1` (`scripts/night/test-terminal-dictation.sh`):
+/// the test dictation is pasted into the app in front, not only logged, and
+/// the instant paste decides for that app as it would outside test mode.
+/// Not `SOKKI_TEST_PASTE`: that one means a simulated late reader that sends
+/// no keys (`paste_tx::test_reader_delay`); night run 7 (13.12.) used it by
+/// mistake and pasted nothing.
 pub fn real_paste() -> bool {
-    active()
-        && ["SOKKI_TEST_REAL_PASTE", "SOKKI_TEST_PASTE"]
-            .iter()
-            .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+    active() && std::env::var_os("SOKKI_TEST_REAL_PASTE").is_some_and(|v| !v.is_empty())
 }
 
 /// The main window shows off-screen, never focused, for tests that drive

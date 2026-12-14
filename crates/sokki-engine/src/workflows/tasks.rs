@@ -415,8 +415,39 @@ pub fn run(
         &answer.model,
         answer.elapsed,
     )?;
+    let prepared = merged(load(data_dir, &event.id).ok(), prepared);
     save(&dir, &prepared)?;
     Ok(Some(prepared))
+}
+
+/// A new run's items added to what an earlier run of the same meeting
+/// prepared: one task handed over on the Aufgaben page must not wipe what
+/// waits for the others. An item still waiting for a task the new run
+/// covers is replaced; decided ones stay as the record.
+pub fn merged(old: Option<Prepared>, mut new: Prepared) -> Prepared {
+    let Some(old) = old else { return new };
+    let redone: Vec<String> = new
+        .items
+        .iter()
+        .map(|i| i.task.trim().to_lowercase())
+        .collect();
+    let mut items: Vec<Item> = old
+        .items
+        .into_iter()
+        .filter(|i| i.status != Status::Waiting || !redone.contains(&i.task.trim().to_lowercase()))
+        .collect();
+    let mut next = items
+        .iter()
+        .filter_map(|i| i.id.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    for mut i in new.items.drain(..) {
+        next += 1;
+        i.id = next.to_string();
+        items.push(i);
+    }
+    new.items = items;
+    new
 }
 
 #[derive(Deserialize)]
@@ -603,6 +634,59 @@ mod tests {
             ..Default::default()
         };
         e
+    }
+
+    fn item(id: &str, task: &str, status: Status) -> Item {
+        Item {
+            id: id.into(),
+            task: task.into(),
+            kind: Kind::Note,
+            title: task.into(),
+            summary: String::new(),
+            to: vec![],
+            subject: String::new(),
+            body: String::new(),
+            file: String::new(),
+            status,
+            decided_at: None,
+        }
+    }
+
+    fn prepared(items: Vec<Item>) -> Prepared {
+        Prepared {
+            v: 1,
+            meeting_id: "m".into(),
+            title: "T".into(),
+            at: "2026-12-11T10:00:00+01:00".into(),
+            agent: "Claude Code".into(),
+            model: String::new(),
+            seconds: 1.0,
+            items,
+        }
+    }
+
+    #[test]
+    fn one_handed_over_task_keeps_what_waits_for_the_others() {
+        let old = prepared(vec![
+            item("1", "Angebot prüfen", Status::Waiting),
+            item("2", "Mail an Jana", Status::Waiting),
+            item("3", "Raum buchen", Status::Done),
+        ]);
+        let new = prepared(vec![item("1", "Mail an Jana", Status::Waiting)]);
+        let m = merged(Some(old), new);
+        let ids: Vec<(&str, &str)> = m
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.task.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                ("1", "Angebot prüfen"),
+                ("3", "Raum buchen"),
+                ("4", "Mail an Jana")
+            ]
+        );
     }
 
     fn task(text: &str, owner: Option<&str>, done: bool) -> Task {

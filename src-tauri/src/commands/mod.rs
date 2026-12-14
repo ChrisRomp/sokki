@@ -9,6 +9,7 @@ pub mod search;
 pub mod transcription;
 pub mod video;
 pub mod voice;
+pub mod tasks;
 pub mod workflows;
 
 use crate::settings::{

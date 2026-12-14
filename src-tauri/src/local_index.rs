@@ -35,7 +35,7 @@ pub(crate) fn paths(app: &AppHandle) -> Option<sokki_index::Paths> {
 }
 
 /// One writer at a time inside the app.
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 
 /// Indexes one meeting now, on the calling (background) thread: right
 /// after its note is written, before anything announces it.

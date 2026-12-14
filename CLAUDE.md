@@ -38,6 +38,10 @@ line here (docs/research/engineering-rules-2026-12.md). What stops you:
   one logo everywhere, never recoloured (`docs/design/logo.md`).
 - `scripts/check-website-facts.ts`: a changed default needs the matching
   sentence on sokki.org.
+- `scripts/canvas-lint.py <canvas.json>` before every canvas publish:
+  nothing overlaps, each open question on its own page with its state on
+  top (`docs/design-canvas.md`, Robin 11.12.: "I don't know what I should
+  look at").
 - `~/.claude/hooks/handover-check.py`: a turn that ends asking "archivieren?"
   or "Soll ich …?", or a handover without TLDR and Next, is sent back once.
 - `~/.claude/hooks/mac-guard.py` logs (and, once Robin says so, blocks)
@@ -58,6 +62,10 @@ description still said "on your Mac".
   README.md, CLI.md, CONFIG.md, MEETINGS.md, docs/windows.md,
   docs/omarchy.md, KNOWN_ISSUES.md, and the website (index, facts, get,
   llms.txt, llms-full.txt; needs `Website-OK:`). Grep for the old wording.
+- Images and videos count too: look at them (Read shows images; ffmpeg
+  frames for videos). Robin (2026-12-13): "Bitte auch videos und Bilder
+  explizit prüfen". The README poster said "on your Mac" a week after
+  Windows went public. GitHub's social preview must equal website/og.png.
 - `docs/platforms.json` lists the public platforms. `scripts/check-platforms.ts`
   (merge gate) fails until README, CLI.md and the website name each one;
   with `--github` it also checks the GitHub description (release manager,
@@ -73,7 +81,8 @@ drin … immer aufräumen am Ende."
 
 - Page "Sokki heute" shows what ships, one board per screen or state. A built
   design replaces the board it changes; it doesn't sit next to it.
-- Page "Offen" holds only questions Robin still has to decide.
+- Pages "Offen · <Thema>" hold only questions Robin still has to decide,
+  one page per question, its state on top (`docs/design-canvas.md`).
 - When a decision is made, delete the versions that weren't picked and their
   notes at once. Move the picked one to "Sokki heute" once it is built.
   Record what was dropped and why in the feature's `docs/research/` note,

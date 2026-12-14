@@ -28,6 +28,7 @@ import {
   type SummaryCite,
   type VideoMeta,
 } from "@/bindings";
+import { SHOWN_AS_NOTICE } from "./MailWaiting";
 import { usePressAway } from "@/hooks/usePressAway";
 import { useSettings } from "@/hooks/useSettings";
 import { deleteBlock, useMeetingStore } from "@/stores/meetingStore";
@@ -580,7 +581,8 @@ const SendToAll: React.FC<{
       const r = only
         ? await commands.meetingMailSendTo(record.id, only)
         : await commands.meetingMailSend(record.id);
-      if (r?.status === "error") onError(r.error);
+      if (r?.status === "error" && r.error !== SHOWN_AS_NOTICE)
+        onError(r.error);
     } catch (e) {
       onError(String(e));
     }

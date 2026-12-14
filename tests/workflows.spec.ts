@@ -41,7 +41,9 @@ test("the overview shows built-in steps, the default and own hooks", async ({
     await expect(page.locator(`[data-workflow='${id}']`)).toBeVisible();
   // No row of its own for what waits: "2 prüfen" on the tasks row.
   await expect(page.locator("[data-workflow='approve']")).toHaveCount(0);
-  await expect(page.getByTestId("workflows-review")).toHaveText("2 prüfen");
+  await expect(page.getByTestId("workflows-review")).toHaveText(
+    "2 prüfen › Aufgaben",
+  );
   await expect(page.getByTestId("workflows-info")).toContainText(
     "Alle Workflows sind frei anpassbar",
   );
@@ -149,25 +151,8 @@ test("a new workflow: described, built, shown as a draft, switched on", async ({
   ]);
 });
 
-test("what the agent prepared: review, send, drop", async ({ page }) => {
-  await open(page, de);
-  await page.getByTestId("workflows-review").click();
-  const panel = page.getByTestId("workflows-panel");
-  const items = panel.getByTestId("waiting-item");
-  await expect(items).toHaveCount(2);
-  await expect(items.first()).toContainText(
-    "angebote@druckerei-kranich.example",
-  );
-  await expect(panel).toContainText("Erst dein Klick sendet");
-  await shot(page, "freigabe");
-  await items.first().getByRole("button", { name: "Senden" }).click();
-  await expect(items).toHaveCount(1);
-  await items.first().getByRole("button", { name: "Öffnen" }).click();
-  await items.first().getByRole("button", { name: "Verwerfen" }).click();
-  await expect(panel).toBeHidden();
-  const acts = await page.evaluate(() => (window as any).__wfActions);
-  expect(acts).toEqual(["send:1", "open:2", "drop:2"]);
-});
+// What the agent prepared is checked at its task on Aufgaben since
+// 2026-12-10 (tests/tasks.spec.ts).
 
 test("the skill goes to the person's AI tools in one click", async ({
   page,

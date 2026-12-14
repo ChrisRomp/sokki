@@ -2,7 +2,7 @@
 # Night test: dictating into terminals (3.12.2026, launch week: many early
 # users are developers in a terminal). One made-up German dictation with a
 # list, cleaned like Robin's (cleanup on), really pasted with Cmd+V by a test
-# app (SOKKI_TEST_PASTE=1, src-tauri/src/test_mic.rs) into:
+# app (SOKKI_TEST_REAL_PASTE=1, src-tauri/src/test_mic.rs) into:
 #   Terminal.app, iTerm2, Ghostty, Warp, the VS Code terminal, Claude Code
 #   in Terminal.app, and Terminal.app with Secure Keyboard Entry on.
 # Per target it records:
@@ -277,9 +277,9 @@ dictate() {
   quit_test_app; sleep 1
   from=$(($(stat -f %z "$LOG" 2>/dev/null || echo 0) + 1))
   open -g --env SOKKI_TEST_MIC="$out/say.wav" --env SOKKI_TEST_HOLD_S="$hold" \
-    --env SOKKI_TEST_PASTE=1 -a "$TESTAPP"
+    --env SOKKI_TEST_REAL_PASTE=1 -a "$TESTAPP"
   for _ in $(seq 1 $(( (${hold%.*} + 120) * 2 ))); do
-    tail -c +"$from" "$LOG" 2>/dev/null | grep -q "Test mode, paste returned\|Test mode, not pasted" && break
+    tail -c +"$from" "$LOG" 2>/dev/null | grep -q "Test mode, paste returned\|Test mode, paste outcome\|Test mode, not pasted" && break
     sleep 0.5
   done
   sleep 3  # the terminal draws the text

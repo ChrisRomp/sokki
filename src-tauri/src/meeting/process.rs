@@ -1434,6 +1434,7 @@ mod tests {
             note_path: Some("/notes/2026-11-20 1420 Meeting.md".into()),
             speakers: Vec::new(),
             warnings: Vec::new(),
+            warning_fixes: Default::default(),
             summary_missing: None,
             audio_deleted: false,
             samples_until: None,

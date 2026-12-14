@@ -15,7 +15,10 @@ fn note_of(p: &Paths, meeting_id: &str) -> Result<PathBuf> {
         .into_iter()
         .find(|r| r.id == meeting_id)
         .with_context(|| format!("no meeting {meeting_id}. `sokki meetings` lists them"))?;
-    let path = PathBuf::from(r.note_path.with_context(|| format!("meeting {meeting_id} has no note yet"))?);
+    let path = PathBuf::from(
+        r.note_path
+            .with_context(|| format!("meeting {meeting_id} has no note yet"))?,
+    );
     if !path.is_file() {
         bail!("the note of {meeting_id} is gone: {}", path.display());
     }
@@ -41,7 +44,14 @@ fn reserved(name: &str) -> bool {
 /// Adds `text` under `## <section>` in the meeting's note, before the
 /// transcript (the section is made if missing). `replace` swaps the
 /// section's text instead, so a hook that runs again doesn't repeat itself.
-pub fn note_append(ix: &Index, p: &Paths, id: &str, section: &str, text: &str, replace: bool) -> Result<PathBuf> {
+pub fn note_append(
+    ix: &Index,
+    p: &Paths,
+    id: &str,
+    section: &str,
+    text: &str,
+    replace: bool,
+) -> Result<PathBuf> {
     let mid = meeting_id(id)?;
     let section = section.trim();
     if section.is_empty() || section.contains('\n') || section.starts_with('#') {
@@ -107,15 +117,13 @@ pub fn with_section(md: &str, name: &str, text: &str, replace: bool) -> String {
         .iter()
         .position(|l| {
             matches!(
-                crate::parse::SectionKind::from_heading(l.trim_end().strip_prefix("## ").unwrap_or("x")),
+                crate::parse::SectionKind::from_heading(
+                    l.trim_end().strip_prefix("## ").unwrap_or("x")
+                ),
                 crate::parse::SectionKind::Transcript
             ) && l.starts_with("## ")
         })
-        .or_else(|| {
-            lines
-                .iter()
-                .rposition(|l| meeting_core::note::is_footer(l))
-        })
+        .or_else(|| lines.iter().rposition(|l| meeting_core::note::is_footer(l)))
         .unwrap_or(lines.len());
     out.extend(lines[..at].iter().copied());
     if !out.ends_with("\n\n") {
@@ -159,7 +167,11 @@ pub fn item_add(
         bail!("--text is needed: the item in your own words (the quote stays its evidence)");
     }
     let name = kind.strip_prefix("custom:").unwrap_or("");
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
         bail!("--kind must be custom:<name> (letters, digits, - or _), e.g. --kind custom:crm");
     }
     let note = note_of(p, &mid)?;
@@ -175,7 +187,9 @@ pub fn item_add(
           WHERE source_id = ?1 AND section = 'transcript' ORDER BY ord",
     )?;
     let rows: Vec<(i64, i64, String)> = stmt
-        .query_map([format!("m:{mid}")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map([format!("m:{mid}")], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let turns: Vec<TurnRef> = rows
         .iter()
@@ -212,9 +226,75 @@ pub fn item_add(
     })
 }
 
+/// Ticks or unticks one task in a meeting's note (the Aufgaben page, Robin
+/// 2026-12-10): the first `- [ ]`/`- [x]` line whose text is `text`. The
+/// note is the truth, so the meeting page and every agent see the tick.
+pub fn task_set_done(
+    ix: &Index,
+    p: &Paths,
+    meeting_id: &str,
+    text: &str,
+    done: bool,
+) -> Result<()> {
+    let path = note_of(p, meeting_id)?;
+    let md = std::fs::read_to_string(&path)?;
+    let Some(out) = with_task_done(&md, text, done) else {
+        bail!("no task {text:?} in the note of {meeting_id}");
+    };
+    if out != md {
+        let tmp = path.with_extension("md.sokki-tmp");
+        std::fs::write(&tmp, &out)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    sync::sync_meeting(ix, p, meeting_id)?;
+    Ok(())
+}
+
+/// The note with the task `text` ticked (`done`) or unticked; `None` when
+/// the note has no such task. Only the box changes, the rest of the line
+/// (owner, time, due date) stays as it was.
+pub fn with_task_done(md: &str, text: &str, done: bool) -> Option<String> {
+    let want = crate::items::normalize(text);
+    let mut found = false;
+    let mut out = String::with_capacity(md.len());
+    for line in md.split_inclusive('\n') {
+        if !found {
+            if let Some(t) = crate::parse::task(line.trim_end_matches(['\n', '\r'])) {
+                if crate::items::normalize(&t.text) == want {
+                    found = true;
+                    let indent = line.len() - line.trim_start().len();
+                    let rest = &line.trim_start()["- [ ] ".len()..];
+                    out.push_str(&line[..indent]);
+                    out.push_str(if done { "- [x] " } else { "- [ ] " });
+                    out.push_str(rest);
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    found.then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TASKS: &str = "# T\n\n## Aufgaben\n\n- [ ] **Jana Beispiel**: Angebot prüfen <!-- t=01:10 -->\n- [x] **Ich**: Termin eintragen\n\n## Transkript\n";
+
+    #[test]
+    fn a_task_is_ticked_and_unticked_in_the_note() {
+        let ticked = with_task_done(TASKS, "Angebot prüfen", true).unwrap();
+        assert!(
+            ticked.contains("- [x] **Jana Beispiel**: Angebot prüfen <!-- t=01:10 -->\n"),
+            "{ticked}"
+        );
+        let back = with_task_done(&ticked, "Angebot prüfen", false).unwrap();
+        assert_eq!(back, TASKS);
+        let un = with_task_done(TASKS, "Termin eintragen", false).unwrap();
+        assert!(un.contains("- [ ] **Ich**: Termin eintragen\n"), "{un}");
+        assert!(with_task_done(TASKS, "Gibt es nicht", true).is_none());
+    }
 
     const NOTE: &str = "---\ntype: meeting\n---\n\n# T\n\n## Zusammenfassung\n\nS.\n\n## Transkript\n\n**[00:00] Ich:** Hallo.\n\nVon KI zusammengefasst. Lokal, kostenlos, Open Source. Diktier-App und Meeting-Notetaker: sokki.org\n";
 
@@ -226,9 +306,15 @@ mod tests {
         assert!(out.ends_with("sokki.org\n"));
         // Again: appended, then replaced.
         let twice = with_section(&out, "CRM", "Zweite Zeile", false);
-        assert!(twice.contains("Kunde: Muster GmbH\n\nZweite Zeile\n\n## Transkript"), "{twice}");
+        assert!(
+            twice.contains("Kunde: Muster GmbH\n\nZweite Zeile\n\n## Transkript"),
+            "{twice}"
+        );
         let replaced = with_section(&twice, "CRM", "Neu", true);
-        assert!(replaced.contains("## CRM\n\nNeu\n\n## Transkript"), "{replaced}");
+        assert!(
+            replaced.contains("## CRM\n\nNeu\n\n## Transkript"),
+            "{replaced}"
+        );
         assert!(!replaced.contains("Muster"));
     }
 
