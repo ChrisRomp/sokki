@@ -34,7 +34,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
-use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
+use transcribe_cpp::{Backend, RunOptions, Task, Transcript, TranscriptStyle};
 
 mod chunked;
 mod job;
@@ -1410,14 +1410,19 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
         language: run_plan.language,
         target_language: run_plan.target_language,
         vocabulary: vocabulary_for_model(info.supports_vocabulary, &settings.all_vocabulary()),
+        transcript_style: transcript_style_for_model(
+            info.supports_transcript_style,
+            settings.filler_word_removal_enabled,
+        ),
         ..Default::default()
     };
 
     debug!(
-        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}",
+        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}, style={:?}",
         run_options.task,
         run_options.language,
-        run_options.vocabulary.len()
+        run_options.vocabulary.len(),
+        run_options.transcript_style
     );
 
     RunSetup {
@@ -1643,6 +1648,18 @@ fn with_model_detected_language(
 /// Custom words for transcribe-cpp's `vocabulary` slot, in priority order.
 /// Empty for models without Feature::Vocabulary, which would warn on every run
 /// and rely on fuzzy correction instead.
+/// The clean style where the model has one and the user removes fillers:
+/// Cohere Transcribe 2 keeps every "ähm" in its default (verbatim) style. Clean
+/// cut fillers on a real German/English call from 102 to 9 with no word
+/// error added (WER 7.2% -> 7.0%, docs/research/transcription-quality-2026-12.md).
+fn transcript_style_for_model(supports_style: bool, remove_fillers: bool) -> TranscriptStyle {
+    if supports_style && remove_fillers {
+        TranscriptStyle::Clean
+    } else {
+        TranscriptStyle::Default
+    }
+}
+
 fn vocabulary_for_model(supports_vocabulary: bool, custom_words: &[String]) -> Vec<String> {
     if supports_vocabulary {
         custom_words.to_vec()
@@ -2060,6 +2077,13 @@ mod tests {
 
     fn languages(codes: &[&str]) -> Vec<String> {
         codes.iter().map(|code| (*code).to_string()).collect()
+    }
+
+    #[test]
+    fn clean_style_only_where_the_model_has_it_and_fillers_go() {
+        assert_eq!(transcript_style_for_model(true, true), TranscriptStyle::Clean);
+        assert_eq!(transcript_style_for_model(true, false), TranscriptStyle::Default);
+        assert_eq!(transcript_style_for_model(false, true), TranscriptStyle::Default);
     }
 
     #[test]

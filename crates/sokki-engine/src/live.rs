@@ -804,11 +804,20 @@ impl Worker {
         } else {
             2
         };
+        // A model without word times gets no windows at the end either: its
+        // turns go one by one, so they can be transcribed now. With word
+        // times the pieces cover the turns.
+        let cfg = PipelineConfig {
+            window_s: PipelineConfig::default()
+                .window_s
+                .filter(|_| !self.no_word_times),
+            ..Default::default()
+        };
         let slices = meeting_core::pipeline::pending_slices(
             &self.full[..n],
             &turns,
             &self.live.pieces,
-            &PipelineConfig::default(),
+            &cfg,
             until,
         );
         for (ti, a, b) in slices {

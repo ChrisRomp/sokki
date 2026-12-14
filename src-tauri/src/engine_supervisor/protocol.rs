@@ -160,6 +160,10 @@ pub struct LoadedInfo {
     /// run (whisper today); other models' long audio is chunked by Sokki.
     pub supports_long_form: bool,
     pub supports_vocabulary: bool,
+    /// Whether the model can leave out fillers and false starts itself
+    /// (Cohere Transcribe 2's clean transcript style).
+    #[serde(default)]
+    pub supports_transcript_style: bool,
 }
 
 /// Encode one frame. Refuses a section the reader would refuse, so an

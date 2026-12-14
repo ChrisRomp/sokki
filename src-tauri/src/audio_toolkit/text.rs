@@ -597,8 +597,15 @@ impl OutputLanguageEvidence {
 /// unknown) output language. Kept deliberately conservative: anything that is a
 /// real word somewhere ("um" pt/de, "ha" es, "ah"/"eh" interjections, "mm"
 /// millimetres) belongs in the language-gated lists instead.
+///
+/// The hummed "yes" ("Mm-hmm", "Mhm") goes too: speech models write it for a
+/// listener's backchannel, and in a meeting it made up a line of its own for
+/// every 30 of a two-person German meeting (Parakeet Ultra and Cohere 2,
+/// docs/research/transcription-quality-2026-12.md). The hyphenated forms come
+/// before "hmm", or "Mm-hmm" would leave "Mm-".
 const UNIVERSAL_FILLER_WORDS: &[&str] = &[
-    "uh", "uhm", "umm", "uhh", "uhhh", "ehh", "ehm", "ahm", "hmm", "hm", "mmm", "хм", "ммм",
+    "mm-hmm", "mm-hm", "mhm", "mhmm", "mmh", "hmhm", "uh", "uhm", "umm", "uhh", "uhhh", "ehh",
+    "ehm", "ahm", "hmm", "hm", "mmm", "хм", "ммм",
 ];
 
 /// Filler words that are only safe to remove with evidence for the output
@@ -1093,6 +1100,16 @@ mod tests {
         let result = filter_transcription_output(text, "en", &custom);
         // No filler words removed since custom list is empty
         assert_eq!(result, "So uhm I was thinking uh about this");
+    }
+
+    #[test]
+    fn test_filter_hummed_yes_goes_whole() {
+        assert_eq!(filter_transcription_output("Mm-hmm.", "de", &None), "");
+        assert_eq!(filter_transcription_output("Mhm, genau.", "de", &None), "Genau.");
+        assert_eq!(
+            filter_transcription_output("Okay. Mm-hmm. Das passt.", "xx", &None),
+            "Okay. Das passt."
+        );
     }
 
     #[test]

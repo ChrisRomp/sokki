@@ -231,12 +231,17 @@ Icons are drawn as SVG in
       (merging voices that sound alike exists but is off, see
       `DiarizeConfig::merge_similarity`);
    3. drop mic turns that are acoustic echo of the system track;
-   4. transcribe each speaker turn (Parakeet, the dictation engine, ~20 s); a
-      turn that pieces from the recording cover takes its words from them
-      instead, when each of those pieces holds that one speaker only
-      (`pipeline::texts_from_pieces`; 41-minute call: 180 of 231 turns,
-      76 s → 15 s; word errors on call1402's checked passages 7.4 % turn by
-      turn, 7.2 % from pieces);
+   4. transcribe the speaker turns (the dictation engine): a turn that
+      pieces from the recording cover takes its words from them, whoever
+      else speaks in the piece (`pipeline::texts_from_pieces`,
+      `pieces_any_speaker`); the rest goes to the model in windows of up to
+      25 s across turns, each word to the turn it falls in (`window_s`).
+      Until 10.12.2026 a piece holding two voices was dropped and each turn
+      transcribed on its own: on a two-person meeting at one laptop that was
+      293 of 307 turns, 3.6 s each, and short turns came out in English or
+      Japanese. Since then English-only words 8.9 % → 5.0 %, 0.15 s left
+      after the stop instead of 14 s
+      (`docs/research/transcription-quality-2026-12.md`);
    5. text dedup, merge ghost speakers, names: on an online call the mic
       voice is you; on a single mic nobody is named; remembered voices by
       their embedding;

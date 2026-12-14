@@ -27,6 +27,10 @@ Scenarios:
                  the echo stayed in as an extra mic "speaker")
   demo_en        an English laptop call for demos: me on mic, two remote
                  speakers on system audio, speaker echo on the mic
+  de_room        two German speakers at one table, one laptop microphone:
+                 short answers ("Ja.", "Genau.") between the sentences, the
+                 second voice farther away, room echo and some noise (the
+                 case of 10 Dec 2026, made up)
 """
 import json
 import os
@@ -285,6 +289,44 @@ def scenario_call_echo_ahead():
          extra={"note": "mic holds the system track's echo, 60 ms ahead of it"})
 
 
+def far(x: np.ndarray) -> np.ndarray:
+    """Across the table from the laptop: quieter, duller, more room."""
+    return 0.5 * ffmpeg_filter(x, "lowpass=f=5000,aecho=0.7:0.5:45|90|140:0.35|0.22|0.12")
+
+
+def near(x: np.ndarray) -> np.ndarray:
+    return ffmpeg_filter(x, "aecho=0.8:0.4:25|60:0.18|0.08")
+
+
+DE_ROOM = [
+    ("A", ANNA, "Ich habe mir deinen Lebenslauf angeschaut. Die Schriftart finde ich eigentlich ganz gut."),
+    ("B", FLO, "Ja."),
+    ("A", ANNA, "Aber unten im Abschnitt mit den Projekten sind mir zu viele Schriftgrößen."),
+    ("B", FLO, "Okay, verstehe."),
+    ("A", ANNA, "Und bei der Firma Henkel steht nur das Logo, da weiß niemand, was du dort gemacht hast."),
+    ("B", FLO, "Genau, das wollte ich noch ergänzen."),
+    ("A", ANNA, "Dann würde ich oben einen kurzen Satz zu dir schreiben."),
+    ("B", FLO, "Mhm."),
+    ("A", ANNA, "Also wer du bist, was du kannst und welche Stelle du suchst."),
+    ("B", FLO, "Ja, das ist gut. Soll das auf Deutsch oder auf Englisch sein?"),
+    ("A", ANNA, "Auf Englisch, die Stellen sind ja international."),
+    ("B", FLO, "Stimmt."),
+    ("A", ANNA, "Und die Zeitleiste rechts würde ich ganz weglassen."),
+    ("B", FLO, "Echt? Die fand ich eigentlich schön."),
+    ("A", ANNA, "Sie nimmt viel Platz weg und sagt nicht mehr als die Daten daneben."),
+    ("B", FLO, "Okay, dann nehme ich sie raus und schicke dir morgen die neue Version."),
+]
+
+
+def scenario_de_room():
+    fx = {"A": near, "B": far}
+    turns = [("mic", sp, v, "de", t, fx[sp]) for sp, v, t in DE_ROOM]
+    tracks, truth, total = place(turns, gap_s=0.3)
+    tracks["mic"] = add_noise(tracks["mic"], 0.006)
+    save("de_room", tracks, truth, total,
+         extra={"note": "two people at one table, one laptop microphone (made up)"})
+
+
 SCENARIOS = {
     "de_two": scenario_de_two,
     "de_en_mixed": scenario_de_en_mixed,
@@ -295,6 +337,7 @@ SCENARIOS = {
     "three_remote": scenario_three_remote,
     "four_remote": scenario_four_remote,
     "silence": scenario_silence,
+    "de_room": scenario_de_room,
 }
 
 if __name__ == "__main__":

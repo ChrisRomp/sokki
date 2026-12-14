@@ -75,12 +75,19 @@ impl Default for PipelineConfig {
             echo: Some(crate::echo::EchoConfig::default()),
             ghost_max_share: 0.04,
             ghost_max_s: 8.0,
-            // Off: on mixed German/English calls a window holding both
-            // languages comes out in one of them (WER 3.8% -> 31.2% on
-            // `de_en_mixed`), though phone audio improves (17.6% -> 15.3%).
-            window_s: None,
+            // On since 10.12.2026: a short turn on its own often comes out in
+            // the wrong language. On a two-person German meeting (one laptop
+            // mic, Parakeet Ultra) English-only words fell from 8.9% to 4.7%
+            // of all words; on a German/English call with a hand reference
+            // WER went 8.9% -> 8.1%, and `de_en_mixed`, which broke with
+            // Parakeet v3 (3.8% -> 31.2%), now goes 3.8% -> 2.5%
+            // (docs/research/transcription-quality-2026-12.md).
+            window_s: Some(25.0),
             window_max_gap_s: 2.0,
-            pieces_any_speaker: false,
+            // On with `window_s`, for the same reason: the live pieces are
+            // such windows already, so the note needs no second run (0.15 s
+            // after the stop instead of 14 s on that meeting).
+            pieces_any_speaker: true,
             same_voice: Some(0.75),
         }
     }
@@ -210,6 +217,8 @@ fn transcribe_jobs(
 ) -> Vec<String> {
     let total = jobs.len();
     let mut texts = vec![String::new(); total];
+    // Texts cut out of a piece or window, not transcribed on their own.
+    let mut cut_out = vec![false; total];
     let mut done = 0usize;
     let mut fail = |details: &mut Vec<String>, kind: TrackKind, at: f64, e: &anyhow::Error| {
         *failures += 1;
@@ -257,11 +266,8 @@ fn transcribe_jobs(
                 words.split_whitespace().count()
             );
             if !words.is_empty() {
-                // A turn often starts mid-sentence of its piece; as its own
-                // line it starts with a capital, as the transcriber would
-                // have written it (seen: 70 of 216 lines in lower case on a
-                // real call, against 33 of 229 transcribed turn by turn).
-                texts[i] = crate::dedup::capitalize_first(&transcriber.polish(words));
+                texts[i] = transcriber.polish(words);
+                cut_out[i] = true;
             }
             i += 1;
             done += 1;
@@ -306,6 +312,7 @@ fn transcribe_jobs(
                 for (k, p) in parts.into_iter().enumerate() {
                     if !p.is_empty() {
                         texts[i + k] = transcriber.polish(&p.join(" "));
+                        cut_out[i + k] = true;
                     }
                 }
             }
@@ -329,7 +336,36 @@ fn transcribe_jobs(
         progress(done);
         i = j;
     }
+    capitalize_line_starts(jobs, &mut texts, &cut_out);
     texts
+}
+
+/// A turn taken from the middle of a piece or window starts in lower case.
+/// When it opens a line of its own (the speaker changes) or a sentence,
+/// it gets a capital, as the transcriber would have written it (seen: 70 of
+/// 216 lines in lower case on a real call). When the same speaker goes on
+/// mid-sentence it stays as it is: the note joins the two into one line, and
+/// a capital there read "was du gemacht Hast" (10.12.2026).
+fn capitalize_line_starts(jobs: &[Job], texts: &mut [String], cut_out: &[bool]) {
+    let mut last: Vec<Option<usize>> =
+        vec![None; jobs.iter().map(|j| j.track_index + 1).max().unwrap_or(0)];
+    for i in 0..jobs.len() {
+        if texts[i].trim().is_empty() {
+            continue;
+        }
+        let ti = jobs[i].track_index;
+        let opens = match last[ti] {
+            None => true,
+            Some(p) => {
+                jobs[p].cluster != jobs[i].cluster
+                    || texts[p].trim_end().ends_with(['.', '!', '?', '…'])
+            }
+        };
+        if opens && cut_out[i] {
+            texts[i] = crate::dedup::capitalize_first(&texts[i]);
+        }
+        last[ti] = Some(i);
+    }
 }
 
 /// The raw words of each job that pieces transcribed during the recording
@@ -1804,7 +1840,8 @@ mod tests {
     #[test]
     fn turns_of_one_speaker_pieces_take_their_words_from_them() {
         let (r, calls) = run_with_pieces(&call_pieces(), false);
-        assert_eq!(texts(&r), vec!["Eins zwei", "Drei", "fünf", "sechs"]);
+        // "drei" goes on S1's sentence: the note joins it to "Eins zwei".
+        assert_eq!(texts(&r), vec!["Eins zwei", "drei", "Fünf", "Sechs"]);
         assert_eq!((r.jobs, r.jobs_from_pieces), (4, 2));
         // Only the turns under the piece with two speakers were transcribed.
         assert_eq!(calls.len(), 2, "{calls:?}");
@@ -1817,10 +1854,53 @@ mod tests {
         let (r, calls) = run_with_pieces(&call_pieces(), true);
         assert_eq!(
             texts(&r),
-            vec!["Eins zwei", "Drei", "Falsch", "Auch falsch falsch"]
+            vec!["Eins zwei", "drei", "Falsch", "Auch falsch falsch"]
         );
         assert_eq!(r.jobs_from_pieces, 4);
         assert!(calls.is_empty());
+    }
+
+    /// A two-person meeting on one microphone: nearly every live piece holds
+    /// both voices. By default the note takes their words from the pieces
+    /// (no second run after the stop), and what is left is transcribed in
+    /// windows across turns, not one short turn at a time
+    /// (docs/research/transcription-quality-2026-12.md, 10.12.2026).
+    #[test]
+    fn by_default_pieces_of_two_speakers_are_used_and_the_rest_goes_in_windows() {
+        let cfg = PipelineConfig::default();
+        assert!(cfg.pieces_any_speaker);
+        assert_eq!(cfg.window_s, Some(25.0));
+
+        let tracks = vec![timed_track(TrackKind::Mic, 30.0)];
+        let d = FakeDiarizer::new(vec![Ok(vec![
+            turn(1.0, 5.0, "S1"),
+            turn(6.0, 9.0, "S2"),
+            turn(10.0, 12.0, "S1"),
+            turn(13.0, 15.0, "S2"),
+        ])]);
+        let t = WordTranscriber::new(vec![(11.0, "fünf"), (14.0, "sechs")]);
+        let cfg = PipelineConfig {
+            echo: None,
+            ..Default::default()
+        };
+        // The call transcribed the first 9.5 s; the rest is the tail.
+        let pieces = [piece(0.0, 9.5, &[(2.0, "eins"), (7.0, "zwei")])];
+        let r = run_with(
+            &tracks,
+            &d,
+            &t,
+            &cfg,
+            Hooks {
+                pieces: Some(&pieces),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(texts(&r), vec!["Eins", "Zwei", "Fünf", "Sechs"]);
+        assert_eq!(r.jobs_from_pieces, 2);
+        // The two turns after the pieces went to the model together.
+        let calls = t.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{calls:?}");
     }
 
     #[test]
@@ -1828,7 +1908,7 @@ mod tests {
         // Only the first 5.5 s were transcribed during the call (a piece
         // failed, or the rest is the tail).
         let (r, calls) = run_with_pieces(&[piece(0.0, 5.5, &[(2.0, "eins")])], false);
-        assert_eq!(texts(&r), vec!["Eins", "fünf", "sechs"]);
+        assert_eq!(texts(&r), vec!["Eins", "Fünf", "Sechs"]);
         assert_eq!(r.jobs_from_pieces, 1);
         assert_eq!(calls.len(), 3);
     }

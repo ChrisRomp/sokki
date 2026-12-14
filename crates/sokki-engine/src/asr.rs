@@ -40,9 +40,19 @@ impl LocalTranscriber {
             transcribe_cpp::Model::load_with(path, &transcribe_cpp::ModelOptions::default())
                 .map_err(|e| anyhow!("load {}: {e}", path.display()))?;
         let session = model.session().map_err(|e| anyhow!("session: {e}"))?;
+        // Without fillers where the model can leave them out itself (Cohere
+        // Transcribe 2; docs/research/transcription-quality-2026-12.md).
+        let transcript_style = if model.supports(transcribe_cpp::Feature::TranscriptStyle) {
+            transcribe_cpp::TranscriptStyle::Clean
+        } else {
+            transcribe_cpp::TranscriptStyle::Default
+        };
         Ok(Self {
             session: Mutex::new(session),
-            run: Default::default(),
+            run: transcribe_cpp::RunOptions {
+                transcript_style,
+                ..Default::default()
+            },
             _model: model,
         })
     }

@@ -271,6 +271,13 @@ wants them asked).
    `crates/meeting-e2e/Cargo.toml` bumped first.
 3. `uv run scripts/asr-bench/score.py` prints every model side by side.
 4. Vocabulary: `CONDS=fixword ASR_BENCH_VOCAB=<list> ASR_BENCH_TAG=+vocab scripts/asr-bench/run.sh …`.
+5. Before a model becomes a default: `scripts/asr-bench/real-check.sh <today's>.gguf <new>.gguf`
+   on the maintainer's own dictations and meetings (`real-v2`, 406 clips, 6.3 h; ~20 min
+   transcription through build-slot with `NO_JUDGE=1`, then the judges with `JUDGE_PER_CLIP=3`,
+   ~1 h outside it). Rebuild the sample with newer recordings under a new name
+   (`make_real_set.py --name real-v3 --until …`); `BASE_STYLE`/`CAND_STYLE`, `BASE_VOCAB`/`CAND_VOCAB` as the app runs them.
+   For the meeting pipeline: `crates/meeting-e2e/examples/live_eval` on real meetings (old vs new
+   config, "On Robin's own recordings" below).
 
 Without the private part (another machine): `make_set.py` without `--private` builds the public
 part; the call and dictation columns then stay empty.
@@ -302,3 +309,177 @@ Task (Robin, 10.12.): "Kannst du auf der Voice file mal beide Modelle laufen las
 - There is no reference transcript, so this has no WER. Reading 5 passages: Cohere got the words Parakeet missed, such as abbreviations, technical words and pronouns ("was du jemandem" for "was dem", "das muss man" for "es muss").
 - Cohere keeps fillers. Before it becomes the meeting default, fillers need removing from the transcript.
 - Both offline runs read better than the note's live-stitched transcript, which had broken sentence starts and words that don't exist. The live path is a quality problem of its own.
+
+## Why the meeting transcript was poor, and the fix (10.12.2026, evening)
+
+Task (Robin, 10.12.): "Ich fand das Transkript ziemlich schlecht leider!" about the in-person meeting above. Find out why the note's transcript is worse than an offline run, what a second run after the stop costs, remove Cohere's fillers, and decide whether Cohere 2 should be the meeting default on strong Macs.
+
+### Cause: one short turn at a time, not the live pieces
+
+- The app's log for that meeting: 310 turns, **14 from live pieces, 231 transcribed during the call turn by turn, 65 after the stop**. The live pieces were dropped for 293 of 307 turns because a piece holding two voices was never used (`pieces_any_speaker: false`), and `window_s` was off. So nearly every turn (3.6 s on average) went to the model on its own.
+- A short turn on its own comes out in the wrong language. Same meeting, offline: turn by turn **8.9 % of all words are English-only** (not in the German word list; the meeting is German with a few English terms) and 4 words in Japanese script with Parakeet Ultra (11 with Cohere 2); in windows across turns **4.7–5.0 %** and none. This is R11 in `KNOWN_ISSUES.md`.
+- The earlier note above ("live-stitched transcript", "the live path is a quality problem") had the cause backwards: the offline run that read better had cut the audio into 55 longer clips.
+
+Measured with `crates/meeting-e2e/examples/live_eval` (which replays a recorded meeting through the live pieces) and `raw_transcript` (offline, `MEETING_WINDOW`), M1 Pro, Q8_0 models. Proxy for the meeting without a reference: share of English-only words (HeliBoard `main_de` / `main_en_US` lists).
+
+| Same 18.7-min meeting (no reference) | English-only words | Non-Latin words | Transcription left after the stop |
+|---|---|---|---|
+| Parakeet Ultra, turn by turn (as the note) | 8.9 % | 4 | (3.8 s in the app, the rest done during the call) |
+| Parakeet Ultra, pieces of any speaker + windows (new) | 5.0 % | 0 | 0.15 s |
+| Parakeet Ultra, windows over the whole file after the stop | 4.7 % | 0 | 11.1 s |
+| Cohere 2 clean, turn by turn | 8.5 % | 11 | |
+| Cohere 2 clean, pieces of any speaker + windows (new) | 5.0 % | 0 | 0.35 s |
+| Cohere 2 clean, windows over the whole file after the stop | 4.8 % | 1 | 27.1 s |
+
+Call 1402 (22 min, German/English, one mixed track, six passages with a hand reference, `real-calls`):
+
+| WER on the passages | Parakeet Ultra | Cohere 2 verbatim | Cohere 2 clean |
+|---|---|---|---|
+| Turn by turn | 8.9 % | 7.2 % | 7.0 % |
+| Pieces of one speaker only, rest turn by turn (the app until now) | 8.3 % | 6.9 % | 7.0 % |
+| Pieces of any speaker + windows (new) | 8.9 % | 7.4 % | 7.3 % |
+| Windows of up to 25 s over the whole file | 8.1 % | 7.0 % | 6.6 % |
+
+Synthetic fixtures (`testdata/generate.py`, macOS voices, WER against the script), turn by turn → windows of 25 s: Parakeet Ultra `de_en_mixed` 3.8 → 2.5 % (with Parakeet v3 this was 3.8 → 31.2 %, why windows were off), `phone_speaker` 18.8 → 14.1 %, `de_two` 7.1 → 10.6 % (one word: "Freitaglagung"); Cohere 2 clean 2.5 → 2.5 %, 9.4 → 7.1 %, 7.1 → 7.1 %.
+
+New made-up fixture `de_room` (two German voices at one table, one laptop mic, room echo, short answers like "Ja.", "Stimmt."; 55 s):
+
+| WER | Turn by turn (until now) | New |
+|---|---|---|
+| Parakeet Ultra | 28.6 % (short answers in Dutch and Russian: "Окей, нашли", "Gelemaal, dat won ik…") | 14.3 % |
+| Cohere 2 | 7.5 % ("まあ。", "うん。" for "Ja.", "Stimmt.") | 2.3 % |
+
+### Decision
+
+- **Pieces of any speaker + windows for the rest** (`PipelineConfig` defaults: `pieces_any_speaker: true`, `window_s: Some(25.0)`). It removes the wrong-language lines at no cost after the stop: the live pieces already are windows of 8–25 s cut at pauses.
+- Not chosen: windows over the whole file after the stop. 0.5–0.8 points better on call 1402, the same on Robin's meeting, but the note comes later: per 19 min +11 s with Parakeet, +27 s with Cohere 2 (≈ +1.5 min per hour with Cohere). Better next step: transcribe the turn-aligned windows during the call (KNOWN_ISSUES R11).
+- A turn cut from a piece or window gets a capital only where it opens a line (another speaker before it) or a sentence; a capital where the same speaker went on read "was du gemacht Hast" once the note joined the two.
+- A model without word times gets no windows and no pieces, so its turns are still transcribed during the call one by one (`sokki_engine::live`).
+
+### Fillers
+
+- **Cohere 2 has a clean style built in** (transcribe-cpp `RunOptions::transcript_style`, `TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN`: "fillers, repetitions and false starts are dropped"; its default is verbatim). Sokki now asks for it whenever filler removal is on (the default) and the model supports it, for dictations and meetings. Call 1402: fillers 102 → 9, WER 7.2 → 7.0 %.
+- What clean keeps is the hummed "yes" of a listener: "Mm-hmm"/"Mhm" made 25 lines of their own in the meeting (Parakeet writes them too: 33). Added to the language-independent filler list (`audio_toolkit/text.rs`). Still open: both models sometimes write it as "M-A-N." (KNOWN_ISSUES).
+- Müsli (the dictation cleanup) already removes fillers; dictation also gets the clean style now.
+
+### Cohere 2 as the meeting default on strong Macs
+
+Yes, keep it (it is the default for new installs on strong Macs since 0.2.146, one model for dictations and meetings). With windows and the clean style it is the best measured option on every set: call 1402 7.3 % vs 8.9 % (new pipeline), `de_room` 2.3 % vs 14.3 %, café noise as above. Its cost in a meeting is during the call (32 s of model time per 19 min, against 14 s for Parakeet); after the stop 0.35 s.
+
+Sources: the measurements above (outputs and scripts in `$SOKKI_EVALS/runs/asr-bench/meeting-windows-2026-12-10/`, private; no transcript text here); transcribe-cpp 0.6.0 `include/transcribe.h` (`transcribe_transcript_style`) and `src/arch/cohere_v2/capabilities.cpp` (word times).
+
+## On Robin's own recordings (11.12.2026)
+
+Task (Robin, 11.12., on the handover above): "Und das hast du auf meinen calls getestet, und auf meinen diktaten? … Unbedingt auf meinen Daten testen!!!! und wir brauchen gute testdatensätze bevor wir neue Modelle publishen!!" Until then the fix had been measured on one of his meetings (proxy only) and one call with a hand reference; the clean style not on his dictations at all.
+
+All runs on the M1 Pro, Q8_0 models, outputs in `$SOKKI_EVALS/runs/asr-bench/robin-data-2026-12-11/` and `…/real-check/` (private). No reference transcripts: where two outputs differ, three blind judges (Claude Opus, text only, A/B order random, Robin's term list as spelling help) pick the likelier version and say whether the worse one changes the meaning; a spot counts when two of three agree (`scripts/asr-bench/blind_judge.py`).
+
+### Clean style on all 51 dictations
+
+Cohere 2 verbatim vs clean, every dictation on the Mac (`real-v1`, 33 min, 5,719 words):
+
+| | verbatim | clean | Parakeet Ultra, for comparison |
+|---|---:|---:|---:|
+| Fillers (äh, ähm, hm, mhm …) | 171 | 12 | 14 |
+| Speed (× real time) | 26 | 27 | 48 |
+
+164 spots differ; 149 of them are fillers only. The other 15 (a false start, a repeated word, "das" → "es"): clean right in 7, verbatim right in 4, same in 4; **clean lost meaning in none**.
+
+### The new meeting pipeline on 9 meetings
+
+Robin's meetings of 3–11 Dec with audio (all ≥ 14 min): 5 at one laptop (mic only, or a near-silent system track), 4 online (3 of them mostly English); 14–49 min, 4.6 h. `live_eval` replays each through the live pieces: **old** = the app until 0.2.149 (pieces holding one voice, every other turn on its own), **new** = pieces of any speaker, the rest in 25 s windows.
+
+| Meeting (minutes, kind) | English-only words, old → new (Cohere 2 / Ultra) | Non-Latin words, old → new (Cohere 2) | Left after the stop, new (Cohere 2 / Ultra) |
+|---|---|---|---|
+| 07.12. 08:35 (14, room) | 7.3 → 5.2 % / 8.0 → 5.3 % | 4 → 0 | 0.7 / 0.3 s |
+| 07.12. 09:58 (38, room) | 6.2 → 3.9 % / 6.5 → 3.8 % | 13 → 0 | 0.5 / 0.3 s |
+| 09.12. 16:10 (26, room) | 5.9 → 1.8 % / 7.0 → 2.1 % | 44 → 0 | 0.8 / 0.4 s |
+| 10.12. 06:36 (49, room) | 3.0 → 2.2 % / 4.0 → 2.3 % | 12 → 0 | 0.1 / 0.1 s |
+| 11.12. 13:17 (24, room, partly English) | 19.5 → 16.2 % / 19.7 → 16.1 % | 8 → 0 | 0.2 / 0.1 s |
+| 07.12. 15:58 (33, online, German) | 4.7 → 4.3 % / 4.9 → 4.5 % | 0 → 0 | 0.6 / 0.3 s |
+| 3 online, mostly English (17–30) | unchanged (63–70 %, English is right there) | 2 → 0, 3 → 2, 0 → 0 | 0.8–1.4 / 0.4–0.6 s |
+
+Parakeet writes no non-Latin script in any of them. Judged (up to 20 random differing spots per meeting and model, 267 in all; 2,384 of ~64,000 words differ):
+
+| Old vs new | old right | new right | meaning lost: old / new | same |
+|---|---:|---:|---:|---:|
+| Cohere 2, room | 17 | **41** | 21 / **7** | 42 |
+| Cohere 2, online | 6 | 9 | 3 / 3 | 10 |
+| Parakeet Ultra, room | 25 | 31 | 14 / 11 | 44 |
+| Parakeet Ultra, online | 12 | 13 | 6 / 4 | 15 |
+
+So the fix holds on Robin's meetings: a clear gain with Cohere 2 in the room, a smaller one with Parakeet, even online (separate tracks already gave long pieces there). (`live_eval`'s after-stop time for "old" is not the app's: the app transcribed those turns during the call.)
+
+### Cohere 2 clean against Parakeet Ultra on `real-v1`
+
+The same check as 4b, now with the clean style (Ultra with Robin's word list): `scripts/asr-bench/real-check.sh`.
+
+| | Ultra right | Cohere 2 clean right | meaning lost: Ultra / Cohere 2 | same |
+|---|---:|---:|---:|---:|
+| dictations (51) | 62 | **109** | 39 / **14** | 67 |
+| meetings in the room (16 passages) | 39 | **59** | 25 / **3** | 62 |
+| online meetings (24 passages) | 19 | 15 | 7 / 7 | 43 |
+| **all** | 120 | **183** | 71 / **24** | 172 |
+
+Same picture as verbatim (4b): Cohere 2 makes about a third of Ultra's meaning-changing errors in dictations and room meetings; online it is even.
+
+### Test data before a new model ships
+
+What exists for checking a model on real speech: FLEURS + noise (public, hand reference), call 1402 (6 min, hand reference), `real-v1` (91 clips of Robin's own, no reference, judged blind), and the 9 meetings above for the meeting pipeline. Since 11.12., `real-check.sh BASE CANDIDATE` runs a candidate against today's model on `real-v1` in ~25 min; step 5 of section 6. Missing: a hand-checked reference on Robin's own voice (dictations and room meetings). Judges read text, so a fluent wrong sentence can pass; only a person listening can write that reference.
+
+## A larger sample of Robin's own recordings: `real-v2` (13.12.2026)
+
+Task (Robin, 13.12., on the note above): "bitte erstell einen größeren Datensatz basierend auf meinen Meetings stand heute + mehr Diktaten. Lass uns die Daten nutzen die ich habe, bitte! Ich will keine Überraschungen mit der Qualität der Transkripte."
+
+**The sample** (`scripts/asr-bench/make_real_set.py --name real-v2 --until 2026-12-13`, private, `$SOKKI_EVALS/asr-noise/private/real-v2/`): every recording on the Mac up to 13 Dec.
+- **70 dictations, 44 min:** every one with audio. History recordings (59) and the dictations shared as voice data (12 more, from 18 Nov), each counted once. That is all the dictation audio there is; phone dictations keep no audio on the Mac.
+- **334 meeting passages, 5.6 h:** from all 87 meetings with audio (17 Nov–12 Dec, 26 h). 60 s at 10/35/60/85 % of meetings of 10 minutes or more, at 25/75 % of shorter ones (2–10 min). Both tracks where the system track holds sound: 118 passages in the room, 216 online.
+- **`meetings.txt`:** the 40 meetings of 10 minutes or more, for replaying whole meetings through the pipeline (`live_eval`).
+
+**Parakeet Ultra (with Robin's word list, what his Mac runs today) vs Cohere 2 clean.** `real-check.sh`, M1 Pro. Blind judges as above, up to 3 random differing spots per clip (968 spots):
+
+| | Ultra right | Cohere 2 right | meaning lost: Ultra / Cohere 2 | same | both wrong |
+|---|---:|---:|---:|---:|---:|
+| dictations (70) | 22 | **60** | 18 / **4** | 36 | 5 |
+| meetings in the room (118 passages) | 59 | **157** | 74 / **11** | 88 | 14 |
+| online meetings (216 passages) | 110 | **194** | 76 / **21** | 201 | 13 |
+| **all** | 191 | **411** | 168 / **36** | 325 | 32 |
+
+Counts on all words (no judge):
+
+| | words Ultra / Cohere 2 | fillers | non-Latin words | empty clips |
+|---|---|---|---|---|
+| dictations | 7,245 / 7,302 | 25 / 19 | 0 / 0 | 0 / 1 |
+| room | 14,013 / 14,173 | 31 / 49 | 0 / 0 | 8 / 10 |
+| online | 22,855 / 22,427 | 292 / 45 | 0 / 0 | 20 / 24 |
+
+Speed on the sample: Ultra 64×, Cohere 2 36× real time.
+
+- On the larger sample, Cohere 2 is right in 68 % of the spots that decide, and makes 4.7× fewer meaning-changing errors than Ultra. Unlike the small sample (4b, 11.12.), online meetings now go to Cohere 2 too: 24 passages there, 216 here.
+- **Where Cohere 2 can surprise.** In 3 clips one model writes less than 60 % of the other's words. Twice Cohere 2 writes nothing where Ultra writes a garbled sentence of 20–23 words; both clips are very quiet, peaking at −37 dB, so faint far speech or bleed. Once Cohere 2 writes 48 words of half-sense where Ultra writes 10, on a mic track at −43 dB mean. Cohere 2 also leaves a few more clips empty (35 vs 28 in all). That is how it treats very faint sound, which makes it the model to watch for lost quiet speech.
+- The judges read text only, as before; a hand-checked reference on Robin's voice is still missing.
+
+Outputs: `$SOKKI_EVALS/runs/asr-bench/real-check/real-v2/` (private).
+
+**The new meeting pipeline on all 40 meetings of 10 minutes or more** (`real-v2/meetings.txt`, 17 Nov–12 Dec, 23.7 h; 15 in the room, 25 online). Replayed with `live_eval` as above: old (until 0.2.149) vs new (pieces of any speaker + windows), both models. 79 runs; the 80th first stopped on a Cohere 2 loop (below) and is in the after-stop times only.
+
+| | German meetings: English-only words, old → new | meetings better / worse (±0.2 points) | non-Latin words, old → new | left after the stop, new: mean / max |
+|---|---|---|---|---|
+| Cohere 2, room (15) | 6.6 → 4.3 % | 13 / 0 | 167 → 0 | 0.6 / 1.1 s |
+| Parakeet Ultra, room (15) | 7.2 → 4.4 % | 13 / 0 | 4 → 0 | 0.3 / 0.6 s |
+| Cohere 2, online (24) | 3.3 → 3.2 % | 1 / 0 | 80 → 2 | 0.9 / 1.4 s |
+| Parakeet Ultra, online (25) | 3.9 → 3.6 % | 6 / 0 | 8 → 0 | 0.5 / 0.8 s |
+
+Blind judges, old vs new, up to 8 random differing spots per meeting and model (582 spots):
+
+| | old right | new right | meaning lost: old / new | same |
+|---|---:|---:|---:|---:|
+| Cohere 2, room | 22 | **43** | 23 / **9** | 47 |
+| Parakeet Ultra, room | 26 | **48** | 17 / **10** | 32 |
+| Cohere 2, online | 41 | **66** | 24 / **14** | 46 |
+| Parakeet Ultra, online | 51 | **62** | 17 / 17 | 62 |
+| **all** | 140 | **219** | 81 / **50** | 187 |
+
+No meeting got worse on the language proxy. The judges prefer the new transcript in every group. The gain is smallest with Parakeet online, where the speakers sit on separate tracks and the pieces were long before.
+
+**A Cohere 2 loop, caught.** In one 42-minute meeting (27 Nov), Cohere 2 repeated one word on a 25 s live piece until its 512-token cap, and the run returned an error. The app leaves such a piece out during the call (`sokki_engine::live`) and transcribes its turns after the stop, in a window or turn by turn. Replayed that way (`live_eval` now does the same): the turns got their text, there is no repeated word in the transcript (longest run of one word: 5), and 0.4 s were left after the stop. The cost is the wasted decode during the call. KNOWN_ISSUES R20.

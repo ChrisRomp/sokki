@@ -236,6 +236,7 @@ fn main() -> anyhow::Result<()> {
     );
     let mut pieces: Vec<Piece> = Vec::new();
     let (mut live_s, mut tail_s, mut live_audio_s) = (0.0, 0.0, 0.0);
+    let mut failed_pieces = 0usize;
     if let Ok(t) = std::fs::read_to_string(&pieces_file) {
         let (ps, a, b, c): Cache = serde_json::from_str(&t)?;
         (live_s, tail_s, live_audio_s) = (a, b, c);
@@ -271,7 +272,22 @@ fn main() -> anyhow::Result<()> {
         for (k, (at, audio)) in ps.into_iter().enumerate() {
             let start_s = at as f64 / 16_000.0;
             let t0 = Instant::now();
-            let words = asr.transcribe_words(&audio)?.unwrap_or_default();
+            // As the app (`sokki_engine::live`): a failed piece is left
+            // out, and its turns are transcribed after the stop.
+            let words = match asr.transcribe_words(&audio) {
+                Ok(w) => w.unwrap_or_default(),
+                Err(e) => {
+                    eprintln!("piece at {start_s:.1} s failed, left for the end: {e:#}");
+                    failed_pieces += 1;
+                    let took = t0.elapsed().as_secs_f64();
+                    if k < n_live {
+                        live_s += took;
+                    } else {
+                        tail_s += took;
+                    }
+                    continue;
+                }
+            };
             let took = t0.elapsed().as_secs_f64();
             if k < n_live {
                 live_s += took;
@@ -321,10 +337,15 @@ fn main() -> anyhow::Result<()> {
         "during_call_transcribe_s": live_s,
         "during_call_audio_s": live_audio_s,
         "tail_transcribe_s": tail_s,
+        "failed_pieces": failed_pieces,
     });
+    // `one_speaker`: the app until 0.2.149 (pieces holding one voice only,
+    // every other turn on its own); `any_speaker`: pieces of any speaker,
+    // the rest in windows (the default since).
     for any in [false, true] {
         let cfg = PipelineConfig {
             pieces_any_speaker: any,
+            window_s: if any { cfg.window_s } else { None },
             ..cfg.clone()
         };
         let t0 = Instant::now();

@@ -137,9 +137,19 @@ impl EngineTranscriber {
         let session = model
             .session()
             .map_err(|e| anyhow::anyhow!("session: {e}"))?;
+        // `MEETING_ASR_STYLE=clean|verbatim`: the transcript style, for a
+        // model that takes one (Cohere Transcribe 2); unset is the model's default.
+        let transcript_style = match std::env::var("MEETING_ASR_STYLE").as_deref() {
+            Ok("clean") => transcribe_cpp::TranscriptStyle::Clean,
+            Ok("verbatim") => transcribe_cpp::TranscriptStyle::Verbatim,
+            _ => transcribe_cpp::TranscriptStyle::Default,
+        };
         Ok(Self {
             session: Mutex::new(session),
-            run: Default::default(),
+            run: transcribe_cpp::RunOptions {
+                transcript_style,
+                ..Default::default()
+            },
             _model: model,
         })
     }
