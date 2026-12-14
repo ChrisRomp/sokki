@@ -45,6 +45,7 @@ When Zoom, Teams, Meet, Slack or FaceTime start a call, Sokki asks once. No bot 
 - **Two tracks.** Your microphone and the call, recorded apart, echo removed.
 - **Who said what.** Speakers detected on your GPU. Name a voice once.
 - **The note.** Summary, decisions, tasks with an owner, full transcript. Markdown, in any folder.
+- **Tasks.** One page with the tasks from every meeting. Tick them off, or have your Claude Code or Codex prepare one for you to check.
 - **Names right.** Add people and products to the Vocabulary.
 
 A 20 min call is ready about 3 min after you hang up, on an M-series Mac.

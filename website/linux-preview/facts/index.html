@@ -90,7 +90,7 @@ Sokki</a>
 <main class="wrap facts-wide prose" style="padding-top: 96px">
 <p class="eyebrow">Facts</p>
 <h1 class="display">Sokki, plainly.</h1>
-<p class="lead">Free, open-source dictation and meeting notes that can run entirely on your Mac or PC. As of version 0.2.156, 12 December 2026.</p>
+<p class="lead">Free, open-source dictation and meeting notes that can run entirely on your Mac or PC. As of version 0.2.158, 14 December 2026.</p>
 <p>The same facts as plain text, for AI assistants: <a href="/llms.txt">llms.txt</a> and <a href="/llms-full.txt">llms-full.txt</a>.</p>
 
 <h2 class="title">At a glance</h2>
@@ -111,6 +111,7 @@ Sokki</a>
 <li><strong>Meetings.</strong> When Zoom, Teams, Google Meet, Slack or FaceTime start a call, Sokki asks once. It records your microphone and the call apart, and removes echo.</li>
 <li><strong>Speaker names.</strong> Speakers are detected on your computer. Name a voice once; Sokki knows it next time.</li>
 <li><strong>The note.</strong> A TL;DR line, summary, decisions, tasks with an owner and the full transcript, as Markdown in any folder. A 20 min call is ready about 3 min after you hang up.</li>
+<li><strong>Tasks.</strong> One page lists the tasks from every meeting. Tick one off and it’s ticked in the note too. “Get it done” has your Claude Code or Codex prepare it; nothing goes out until you’ve checked it.</li>
 <li><strong>Summaries.</strong> Gemma 4 E4B, built in and run on your computer (on a PC without a graphics card it takes a few minutes). If Claude Code or Codex is signed in, setup picks it instead and says the transcript then goes to Anthropic or OpenAI; you can pick Gemma. Or Ollama. Or Claude, GPT or OpenRouter with your own key. Or Claude Code or Codex (OpenCode through <code>sokki config</code> for now), if one is signed in on your computer. If it hits its usage limit, the built-in model takes over until it resets.</li>
 <li><strong>Search.</strong> ⌘K (Ctrl+K on Windows) finds a meeting by meaning, even in other words than were said. The search model runs on your computer. With Claude Code, Codex or OpenCode as your model, it also writes a short context line for each part of a meeting, so the right passage comes up more often.</li>
 <li><strong>Notes by mail.</strong> After a call, Sokki mails the note, with the transcript as a file, to the people in it, from your own Gmail or Mail account, 15 min after the call, so you can fix a name first. In-person meetings only when you send them or turn that on.</li>
@@ -120,7 +121,7 @@ Sokki</a>
 <li><strong>For AI agents.</strong> A local, read-only MCP server for Claude Desktop, Claude Code, Codex and Cursor: setup connects them with one switch each, or <code>sokki mcp connect</code>, and answers quote the transcript. A <a href="https://github.com/feynnon/sokki/blob/main/docs/skills/sokki/SKILL.md">Claude Code skill</a> also lets an agent transcribe files and ask the local model.</li>
 </ul>
 
-<h2 class="title">Compared</h2>
+<h2 class="title" id="compared">Compared</h2>
 <p>From each vendor’s own pages, 27 November 2026. “Cloud” means the vendor’s servers.</p>
 <div class="table">
 <table>
@@ -138,11 +139,12 @@ Sokki</a>
 </tbody>
 </table>
 </div>
+<p style="font-size: 13px">One page per app, with where each is better: <a href="/vs/granola/">Granola</a>, <a href="/vs/otter/">Otter</a>, <a href="/vs/superwhisper/">Superwhisper</a>, <a href="/vs/wispr-flow/">Wispr Flow</a>.</p>
 <p style="font-size: 13px">Sources: Granola <a href="https://www.granola.ai/pricing">pricing</a>, <a href="https://www.granola.ai/security">security</a>, <a href="https://docs.granola.ai/help-center/voice-typing/intro">voice typing</a>. Superwhisper <a href="https://superwhisper.com/docs/billing/plans">plans</a>, <a href="https://superwhisper.com/docs/meetings/overview.md">meetings</a>, <a href="https://superwhisper.com/docs/get-started/coding-agents.md">coding agents</a>. Otter <a href="https://otter.ai/pricing">pricing</a>, <a href="https://otter.ai/desktop">desktop</a>, <a href="https://otter.ai/terms-of-service">terms</a>. Fathom <a href="https://www.fathom.ai/pricing">pricing</a>, <a href="https://www.fathom.ai/features/bot-free-capture">bot-free capture</a>, <a href="https://help.fathom.video/en/articles/296576">platforms</a>, <a href="https://developers.fathom.ai/mcp-docs">MCP</a>.</p>
 
 <h2 class="title">Questions</h2>
 <p><strong>Does it work offline?</strong> Yes. After the models download once, everything runs without internet.</p>
-<p><strong>Is it a free alternative to Granola?</strong> It does the same job, meeting notes without a bot, on your computer instead of a cloud, for nothing. Granola runs on more platforms. Both have an MCP server: Granola's is on its servers, Sokki's runs on your computer.</p>
+<p><strong>Is it a free alternative to Granola?</strong> It does the same job, meeting notes without a bot, on your computer instead of a cloud, for nothing. Granola runs on more platforms. Both have an MCP server: Granola's is on its servers, Sokki's runs on your computer. <a href="/vs/granola/">Sokki vs Granola</a>.</p>
 <p><strong>And to Superwhisper?</strong> On a Mac, yes. Parakeet, system audio and speaker separation are Pro in Superwhisper, at $8.49 a month. In Sokki they’re free. <a href="/why-free/">Why</a>.</p>
 <p><strong>Can AI agents use it?</strong> Yes, through a local, read-only MCP server (Claude Desktop, Claude Code, Codex, Cursor), the <code>sokki</code> command and the Claude Code skill. What a cloud agent reads leaves your computer; Sokki logs each read there.</p>
 <p><strong>Where’s my data?</strong> On your computer. <a href="/privacy/">Every request that leaves</a>.</p>
@@ -151,7 +153,7 @@ Sokki</a>
 <footer class="footer">
 <div class="wrap">
 <span>Sokki (速記): Japanese for shorthand. Built on <a href="https://github.com/cjpais/Handy">Handy</a>.</span>
-<nav aria-label="Footer"><a href="/terms/">Terms</a><a href="/terms/#refunds">Refunds</a><a href="/privacy/">Privacy</a><a href="/changelog/">Changelog</a><a href="mailto:hello@sokki.org">hello@sokki.org</a><a href="/impressum/">Impressum</a></nav>
+<nav aria-label="Footer"><a href="/vs/">Compare</a><a href="/terms/">Terms</a><a href="/terms/#refunds">Refunds</a><a href="/privacy/">Privacy</a><a href="/changelog/">Changelog</a><a href="mailto:hello@sokki.org">hello@sokki.org</a><a href="/impressum/">Impressum</a></nav>
 </div>
 </footer>
 <img src="/px" alt="" width="1" height="1" class="px">
