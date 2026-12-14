@@ -44,7 +44,7 @@ each app's file.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | **Platforms** | | | | | | | | | | | | | | | | | | | | | |
 | Mac | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Windows | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ✓ | – | ✓ | β | ✓ | ✓ |
+| Windows | β | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ✓ | – | ✓ | β | ✓ | ✓ |
 | Linux | ~ | – | ? | ~ | – | ✓ | ✓ | – | – | ✓ | – | – | ? | – | – | ✓ | – | ✓ | β | – | – |
 | iOS | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | β | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ~ | β | β | ✓ | ✓ |
 | Android | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | – | – | ✓ | ✓ | ? | ✓ | ✓ | – | – | – | β | ✓ | ✓ |
@@ -103,7 +103,7 @@ users ask for it in public sources. This is a proposal, not a plan. Robin decide
 | 1 | **API / MCP server** | 17 of 20 (9 fully) | VoiceInk #704 asks for MCP for coding agents; Otter, Granola, Fathom, tl;dv, Krisp, Wispr, Superwhisper, Aqua, Spokenly, Yogurt all ship one | Sokki has the CLI, the skill and hooks, but "No MCP server yet" (README). Small next to the others: wraps `sokki search/sql`. |
 | 2 | **Chat with your meetings, in the app** | 15 (10 fully) | Granola, Otter, Fireflies, tl;dv, Jamie, Krisp, Muesli, Yogurt, Anarlog | Sokki only through the user's own Claude Code and the skill. |
 | 3 | **iPhone app** | 18 (14 fully) | OpenWhispr's most-wanted issue is mobile (#459 Android, 19 reactions); Fathom shipped iOS capture in Oct 2026 after users asked; Handy users ask for Android | The Android app is in development (`mobile/`). There is no iOS app. |
-| 4 | **Windows** | 17 (15 fully) | Superwhisper and Fathom users ask for Windows parity | Big job. The engine is split from the hosts (`ARCHITECTURE.md`), and the Linux host exists. |
+| 4 | **Windows** | 17 (15 fully) | Superwhisper and Fathom users ask for Windows parity | Closed: Sokki for Windows is public as a beta since 0.2.153 (12 Dec 2026, `docs/windows.md`). |
 | 5 | **Note templates** | 14 (7 fully) | Meetily: "configurable templates"; Granola: "more detailed summaries" | Sokki has one fixed note layout. |
 | 6 | **Styles or modes per app** (dictation) | 10 (6 fully) | Muesli asks for per-app modes; Superwhisper users complain mode switching is unreliable | Sokki cleans every dictation the same way. |
 | 7 | **Translation** | 14 (3 fully) | Willow users complain it translates non-English by mistake | Sokki only translates to English, and only with Whisper. |
