@@ -3,7 +3,7 @@
 > Sokki: everything you say or type. A free, open-source app for Mac, Windows and Omarchy (Linux) for dictation, meeting notes and autocorrect. Speech recognition and speaker detection run on the computer, and summaries can too, with no account and no bot in the call. Open source: MIT, the autocorrect GPL-3.0. macOS 14.2 or later, Apple silicon or Intel; Windows 10 or 11, 64-bit (beta).
 
 Website: https://sokki.org · Code: https://github.com/feynnon/sokki · Contact: hello@sokki.org
-Facts as of release 0.2.158 (14 Dec 2026). Each fact names where it can be checked. Planned work is marked as planned.
+Facts as of release 0.2.160 (15 Dec 2026). Each fact names where it can be checked. Planned work is marked as planned.
 
 ## At a glance
 
@@ -37,7 +37,7 @@ Facts as of release 0.2.158 (14 Dec 2026). Each fact names where it can be check
 ## Meetings
 
 - Call detection: when Zoom, Microsoft Teams, Google Meet, Slack or FaceTime start a call, Sokki asks once whether to record. No bot joins.
-- Reminders: before a calendar meeting with a call link or other people, a row offers to join or record. It comes 1, 3 (default), 5 or 10 minutes ahead (Workflows or Settings › Meetings), once per meeting. If the next meeting starts while one is still recording, one click ends that recording and records the next.
+- Reminders: before a calendar meeting with a call link or other people, a row offers to join or record. Without a call link it says what the event is instead: "Phone call" with the number, "In person" with the place, or "No link"; ⌥M records. A meeting started from the reminder carries its event's title and guests from the first second. It comes 1, 3 (default), 5 or 10 minutes ahead (Workflows or Settings › Meetings), once per meeting. If the next meeting starts while one is still recording, one click ends that recording and records the next.
 - Before the meeting: a workflow (hook on `calendar.upcoming`) can run 1 minute to 24 hours ahead (default 5 minutes), once per meeting, with the meeting's link, time and invitees. Example: a CRM note 15 minutes before each meeting (`examples/hooks/crm-notiz.sh`).
 - Auto start: once Sokki knows the user's own voice, it can start a note by itself for an in-person conversation (on by default, one switch turns it off).
 - Two tracks: the microphone and the call are recorded apart; echo is removed (WebRTC).
@@ -45,6 +45,7 @@ Facts as of release 0.2.158 (14 Dec 2026). Each fact names where it can be check
 - The note: title, a TL;DR line, summary, decisions, tasks with an owner, and the full transcript with timestamps, as a Markdown file in any folder (works with Obsidian). The note names the model that wrote it.
 - Tasks page: the tasks of every meeting in one list, grouped by meeting, newest first, with Open, All and Done. Ticking one off ticks it in the meeting note too. "Get it done" has the user's Claude Code or Codex prepare a single task in the background; nothing is sent until the user checks what it prepared.
 - Speed: a 20-minute call is ready about 3 minutes after it ends, on an M-series Mac.
+- Calendar: Sokki reads the Mac's calendar (Apple Calendar and the accounts in it), classic Outlook on Windows, or Google Calendar directly (read only, the user's main calendar, scope `calendar.events.owned.readonly`; open to every user since 0.2.160), to name meetings, remind before them and offer the guests as speakers.
 - Notes by mail: after a call, Sokki emails the note (summary, decisions, tasks, and the transcript as an attached text file) to the people named in it, from the user's own Gmail or Mail app account (on Windows, classic Outlook), 15 minutes after the call so a name can be fixed first ("Send now" and "Don't send" under the speakers). On by default; one switch turns it off, one turns off the transcript file. In-person meetings are not mailed automatically unless the user turns that on; a note's Send to everyone button sends any meeting by hand. Each person under Settings › People can be set to receive no notes. If Gmail or Slack signs out, Sokki says so at once, also with the window closed, with one Reconnect button; after signing in, the waiting notes go out by themselves.
 - Audio: deleted after the note is written, or kept for the number of days the user chooses.
 - Screen video (Meeting with screen, or the screen button in the pill during a meeting): on the Mac, every time, macOS's own picker asks what to record (one window, one app or one display), like sharing a screen in Google Meet; closing it records the meeting without the screen. On Windows it is always the main screen. The video is deleted after 90 days by default; the user picks another period or keeps it forever.
