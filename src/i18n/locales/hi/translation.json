@@ -1586,7 +1586,11 @@
       "joinScreen": "स्क्रीन के साथ जुड़ें",
       "recordScreen": "स्क्रीन के साथ रिकॉर्ड करें",
       "joinScreenLabel": "{{service}} में जुड़ें और Sokki से आवाज़ और स्क्रीन रिकॉर्ड करें",
-      "recordScreenLabel": "Sokki से आवाज़ और स्क्रीन रिकॉर्ड करें"
+      "recordScreenLabel": "Sokki से आवाज़ और स्क्रीन रिकॉर्ड करें",
+      "phone": "फ़ोन कॉल",
+      "inPerson": "आमने-सामने",
+      "noLink": "कोई लिंक नहीं",
+      "left": "{{left}} मिनट बाकी"
     },
     "folder": {
       "all": "सभी",

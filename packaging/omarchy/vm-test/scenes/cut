@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Cuts the raw scene takes (vm-share/video/*-raw.mp4) into captioned clips and
+one full video. It writes vm-share/video/cut.sh, which runs in the Arch
+container (Homebrew's ffmpeg has no drawtext):
+
+    scenes/cut && docker run --rm -v "$REPO/vm-share/video:/d" sokki-build:arch bash /d/cut.sh
+
+Times below are raw video seconds: a mark's time minus "start" plus 2 (the
+recorder starts about 2 s before "start"). They fit the takes of 14 Dec 2026;
+after a new take, read its *-marks.txt and adjust them. Sped-up parts are
+silent and say so in their caption."""
+import os, sys
+D = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../vm-share/video")
+FONT = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
+# clip -> list of (a, b, speed, [(text, t0, t1)])  (raw seconds)
+CLIPS = {
+ "01-install": [
+   (0, 12.4, 1, [("Install: one line in Omarchy's terminal", 2.5, 12.4)]),
+   (12.4, 47.5, 3, [("Builds the package from the GitHub release  ·  sped up 3x", 12.4, 47.5)]),
+   (47.5, 81.2, 1, [("One password, asked once", 47.5, 56.8),
+                    ("Use Sokki for Alt + Space dictation? Yes", 56.8, 63.4),
+                    ("Done: service, bar, keys, Omarchy menu, omarchy update", 63.4, 71.8),
+                    ("Super + Ctrl + M opens Sokki's panel in the bar", 71.8, 81.2)]),
+ ],
+ "02-omarchy": [
+   (0, 63.9, 1, [("Sokki in Omarchy's app launcher", 4.3, 15.3),
+                 ("It opens Sokki's panel in the bar", 15.3, 21.0),
+                 ("The Omarchy menu: every Sokki row in one search", 21.0, 31.5),
+                 ("Meetings: Record Meeting, Meeting Notes", 31.5, 41.6),
+                 ("Trigger > Capture > Record Meeting", 41.6, 63.9)]),
+ ],
+ "03-meeting": [
+   (0, 67.6, 1, [("A call in the browser (a local stand-in for Google Meet)", 4.3, 12.0),
+                 ("Sokki asks before it records", 12.0, 18.2),
+                 ("Super + Ctrl + M, Enter: recording", 18.2, 25.0),
+                 ("Both sides of the call, recorded on this computer", 25.0, 63.6),
+                 ("Leave the call: Sokki stops by itself", 63.6, 67.6)]),
+   (67.6, 180.4, 14, [("Writing the note: speakers, transcript  ·  VM CPU, sped up 14x", 67.6, 180.4)]),
+   (180.4, 212.0, 1, [("Meeting note ready", 180.4, 189.9),
+                      ("Sam was recognised by voice. Name Reed once.", 189.9, 201.4),
+                      ("A Markdown note: speakers and transcript", 201.4, 207.5),
+                      ("No summary here: this VM has no language model", 207.5, 212.0)]),
+ ],
+ "04-dictation": [
+   (0, 34.7, 1, [("Dictation into any window, here Omawrite", 4.8, 10.4),
+                 ("Alt + Space, speak, Alt + Space", 10.4, 19.1),
+                 ("Transcribed on this computer, typed where the cursor is", 19.1, 34.7)]),
+ ],
+}
+TITLES = {"01-install": "1  Install", "02-omarchy": "2  Sokki in Omarchy", "03-meeting": "3  A meeting", "04-dictation": "4  Dictation"}
+ENC = "-c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -r 30 -c:a aac -b:a 128k -ar 48000 -ac 2"
+n = 0
+def cap(text):
+    global n
+    n += 1
+    open(os.path.join(D, "cut", f"cap{n}.txt"), "w").write(text)
+    return f"/d/cut/cap{n}.txt"
+def dt(textfile, t0, t1, y="h-110", size=34):
+    return (f"drawtext=fontfile={FONT}:textfile={textfile}:fontsize={size}:fontcolor=white:box=1:boxcolor=black@0.62:"
+            f"boxborderw=18:x=(w-text_w)/2:y={y}:enable='between(t,{t0:.2f},{t1:.2f})'")
+os.makedirs(os.path.join(D, "cut"), exist_ok=True)
+out = ["set -euo pipefail", "cd /d/cut", "pacman -Sy --disable-sandbox --noconfirm --needed ffmpeg ttf-jetbrains-mono >/dev/null 2>&1"]
+full = []
+for clip, segs in CLIPS.items():
+    parts = []
+    for i, (a, b, sp, caps) in enumerate(segs):
+        dur = (b - a) / sp
+        filters = [f"setpts=(PTS-STARTPTS)/{sp}"]
+        for text, t0, t1 in caps:
+            filters.append(dt(cap(text), max(0, (t0 - a) / sp), min(dur, (t1 - a) / sp)))
+        seg = f"{clip}-s{i}.mp4"
+        if sp == 1:
+            audio = f"-map 0:v -map 0:a"
+            cmd = f"ffmpeg -loglevel error -y -ss {a} -to {b} -i /d/{clip}-raw.mp4 -vf \"{','.join(filters)}\" {audio} {ENC} {seg}"
+        else:
+            cmd = (f"ffmpeg -loglevel error -y -ss {a} -to {b} -i /d/{clip}-raw.mp4 -f lavfi -t {dur:.2f} -i anullsrc=r=48000:cl=stereo "
+                   f"-vf \"{','.join(filters)}\" -map 0:v -map 1:a -t {dur:.2f} {ENC} {seg}")
+        out.append(cmd); parts.append(seg)
+    out.append("printf \"file '%s'\\n\" " + " ".join(parts) + f" > {clip}.txt")
+    out.append(f"ffmpeg -loglevel error -y -f concat -safe 0 -i {clip}.txt -c copy -movflags +faststart /d/sokki-omarchy-{clip}.mp4")
+    title = f"{clip}-title.mp4"
+    out.append(f"ffmpeg -loglevel error -y -f lavfi -i color=c=0x16161e:s=1920x1080:r=30:d=2.2 -f lavfi -i anullsrc=r=48000:cl=stereo "
+               f"-vf \"{dt(cap(TITLES[clip]), 0, 3, y='(h-text_h)/2', size=64).replace('box=1','box=0')}\" -t 2.2 {ENC} {title}")
+    full += [title] + parts
+out.append("printf \"file '%s'\\n\" " + " ".join(full) + " > full.txt")
+out.append("ffmpeg -loglevel error -y -f concat -safe 0 -i full.txt -c copy -movflags +faststart /d/sokki-omarchy-full.mp4")
+out.append("ls -la /d/*.mp4")
+open(os.path.join(D, "cut.sh"), "w").write("\n".join(out) + "\n")
+print(f"{len(out)} commands, {n} captions")

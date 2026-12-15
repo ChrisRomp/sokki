@@ -1,0 +1,27 @@
+#!/bin/bash
+# Scene 2: Sokki inside Omarchy: the app launcher, the menu search, Trigger > Capture.
+# The menu reacts slowly under software rendering: type one key at a time, and
+# Esc twice (the first clears the search).
+D=$(dirname "$0"); V=$D/v
+k() { $V keys "$@"; }
+down() { for i in $(seq "$1"); do k down; sleep 0.5; done; }
+typ() { for ch in $(echo "$1" | grep -o .); do $V type "$ch"; sleep 0.22; done; }
+$V prep
+$V rec 02-omarchy
+sleep 2
+$V mark launcher
+k super-spc; sleep 2; k ret; sleep 2
+typ sokki; sleep 2.5; k ret; sleep 1.5
+$V mark panel-open
+sleep 3.5; k esc; sleep 1.5
+$V mark search
+k super-spc; sleep 2; typ sokki; sleep 4.5
+for i in 1 2 3 4 5; do k backspace; sleep 0.15; done; sleep 0.5
+typ meeting; sleep 4
+k esc; sleep 0.6; k esc; sleep 1.5
+$V mark capture
+k super-spc; sleep 2; down 2; k ret; sleep 2
+down 4; k ret; sleep 2
+down 5; sleep 3.5
+k esc; sleep 2
+$V stop

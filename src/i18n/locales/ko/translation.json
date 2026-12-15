@@ -1586,7 +1586,11 @@
       "joinScreen": "화면과 함께 참가",
       "recordScreen": "화면과 함께 녹화",
       "joinScreenLabel": "{{service}}에 참가하고 Sokki로 소리와 화면 녹화",
-      "recordScreenLabel": "Sokki로 소리와 화면 녹화"
+      "recordScreenLabel": "Sokki로 소리와 화면 녹화",
+      "phone": "전화 통화",
+      "inPerson": "대면",
+      "noLink": "링크 없음",
+      "left": "{{left}}분 남음"
     },
     "folder": {
       "all": "전체",

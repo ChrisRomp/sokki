@@ -151,6 +151,106 @@ Tests: 38 unit tests, `packaging/docker/update-test.sh` (now also: the
 password given once, no makepkg warning) and `setup-test.sh` (now also:
 `--after-update`) all pass in the Arch container (aarch64).
 
+## Videos (14 Dec 2026): Sokki 0.2.157 filmed on Omarchy 4.6.1
+
+Task: film Sokki on Omarchy end to end: install, the Omarchy menu and
+launcher, a call with "Record this call?", recording, the note, dictation.
+
+Setup: the test VM (aarch64, 4 GB, 8 vCPU) with software rendering
+(`GBM_ALWAYS_SOFTWARE=1`, `LIBGL_ALWAYS_SOFTWARE=1`, see
+`packaging/omarchy/vm-test/README.md`), 1920x1080 at scale 1.5,
+`wf-recorder` inside the guest (libx264 crf 22, sound from a null sink that
+mixes both virtual sides of the call). Made-up audio only: the `demo_en`
+call and a `say` dictation. Scripts: `packaging/omarchy/vm-test/scenes/`.
+
+| Scene | Raw | Cut | Notes |
+|---|---|---|---|
+| 1 Install (`--no-llm`) | 82 s | 58 s | 51 s from Enter to done; the build part (35 s) shown 3x faster; one sudo password; dictation question answered yes |
+| 2 Omarchy menu and launcher | 64 s | 64 s | menu needs ~2 s per level under software rendering |
+| 3 Meeting | 218 s | 107 s | 45 s recorded; note ready 118 s after hangup (20 s of it the grace period after a call), shown 14x faster |
+| 4 Dictation | 35 s | 35 s | 10.6 s from the second Alt + Space until Sokki was idle again (text typed) |
+| Full video | – | 272 s | 1920x1080, 30 fps, 16.9 MB |
+
+Seen in the takes:
+
+- The panel, the question card, the menu rows and the notifications draw
+  correctly on 4.6.1 (KNOWN_ISSUES OM7: now checked by eye in the VM).
+- "Omarchy" came out as "Omati" again in the transcript (OM10).
+- Dictation: "Ben sends" came out as "then sends" (made-up TTS voice).
+- First dictation take: `wtype` typed "tttttthe" while the recorder and
+  software rendering used the CPU (OM16); a take with `preset=ultrafast`
+  was clean.
+- With `--no-llm` the installer named the summary model (OM17, fixed).
+- onnxruntime prints "Unknown CPU vendor" on every `sokki` command in the
+  VM (OM18).
+- No summary: the 9B model needs a 12 GB VM, and the Mac had no memory for
+  one that day (two other VMs, 20 GB swap in use).
+- The made-up `demo_en` call named a real person's initials in its last
+  line; `testdata/generate.py` now says "I'll send the demo round". Scene 3
+  must be filmed again before any public use.
+
+## Superwhisper next to Sokki (15 Dec 2026)
+
+Task (Robin): "I think on omarchy, superwhispr is currently the default, no?
+Could you check out what superwhispr currently looks like on omarchy? … maybe
+a bit more guidance for a user how to set it up, or find meetings notes etc
+could be nice."
+
+Checked in the test VM (Omarchy 4.6.1, aarch64, 4 GB, software rendering)
+next to Sokki 0.2.157, and in Omarchy's and the package's sources (8–11).
+
+Superwhisper is Omarchy's default dictation since 4.5: it is in
+`omarchy-base.packages`, `config/omarchy/defaults/dictation` names it, and
+first-run sets it up in the background. The VM had 1.4.1 (`superwhisper-bin`
+from Omarchy's own package repo, x86_64 and aarch64). What a user sees:
+
+| | Superwhisper 1.4.1 | Sokki 0.2.157 |
+|---|---|---|
+| Install | preinstalled, set up at first run; picking it in the menu shows "Superwhisper Dictation Ready" and opens its settings | one terminal command (`curl … \| bash`); asks for the password and about dictation; ends with "Super + Ctrl + M shows your meetings." |
+| Settings | its own window in terminal style, theme colours, four tabs (Configuration, Vocabulary, History, Usage), driven by keys shown at the bottom | `sokki.toml` in Neovim (Setup › Config › Sokki); on first open LazyVim shows its own install messages |
+| Bar | tray icon; its panel holds on/off, cloud, language, sound, microphone, history, settings | nothing while idle (`Widget.qml`: `visible: mode !== "idle" \|\| opened`); the panel shows "Record now" and recent notes, "No notes yet" before the first |
+| Results | a searchable history of every dictation (play, copy) | Markdown notes in `~/Documents/Sokki`; the panel opens one note, not the folder |
+| Does | dictation only (vocabulary, tone, cloud or offline) | meetings with speakers, summary and tasks, plus dictation |
+| Cost, data | Cloud by default: 10,000 words per rolling 30 days free, "Pro" lifts the limit; offline models available | free, everything stays on the computer |
+
+Other parts of the package: a user service, an fcitx5 addon, a CLI
+(`superwhisper record|cancel|status|settings|history list|doctor`) and an
+agent skill it links into `~/.claude/skills`. Its recording animation at the
+screen edge ("Edge glow") didn't show in the VM, probably because of
+software rendering. A 2.5 s test recording on the silent test microphone was
+cancelled: nothing sent, its history stayed empty.
+
+What Sokki doesn't tell a new user on Omarchy:
+
+- whether it runs (invisible in the bar while idle);
+- how to dictate, where the notes are, where to change something (the
+  empty panel says "No notes yet" only);
+- how to open the notes folder (only single notes);
+- settings without TOML (`docs/design/audiences.md`: business users too);
+- `sokki` without arguments: 30 lines with the coach and prompt commands
+  near the top, "add-person (macOS)" on Linux, and the `sokki transcribe`
+  line two spaces short (fixed 15 Dec, test `help_commands_line_up`).
+
+Four designs (canvas "Sokki auf Omarchy",
+https://claude.ai/artifact/ESGCQEduyBohUm5wzdtnHJ#page-offen-omarchy-hilfe),
+open, Robin picks:
+
+- A, recommended: the panel explains itself. Until the first note it shows
+  three steps (meetings, dictation with its keys, notes folder); the footer
+  has Notes folder, Settings, Check setup; without Ollama one button
+  installs it; the microphone stays in the bar while idle. Why: the
+  launcher, the Omarchy menu and Super + Ctrl + M all open this panel, and
+  it needs only the bar plugin.
+- B: a "Welcome to Sokki.md" note opens after the install, inside the notes
+  folder.
+- C: Sokki as a terminal app like Superwhisper (Start checklist, Meetings,
+  Dictation, Settings without TOML). Closest to the Mac app, a project of
+  its own.
+- D: three tips at the right moment (after install, first dictation, first
+  meeting) and Learn › Sokki in the Omarchy menu.
+
+B and D can be added to A later.
+
 ## Sources
 
 1. Omarchy releases: https://github.com/basecamp/omarchy/releases
@@ -160,3 +260,7 @@ password given once, no makepkg warning) and `setup-test.sh` (now also:
 5. Omarchy 4.5 notes: https://omarchy.org/news/2026/11/omarchy-4-5/
 6. Omarchy 4.6 notes: https://omarchy.org/news/2026/12/omarchy-4-6/
 7. AUR RPC, `sokki-bin`: https://aur.archlinux.org/rpc/v5/info?arg[]=sokki-bin
+8. `bin/omarchy-dictation-superwhisper`, `bin/omarchy-install-dictation-superwhisper`, `install/user/first-run/superwhisper.sh`, `config/omarchy/defaults/dictation`, v4.6.1: https://github.com/basecamp/omarchy/tree/v4.6.1
+9. `superwhisper-bin` (PKGBUILD, README, setup-user): https://github.com/omacom/omarchy-pkgs/tree/HEAD/pkgbuilds/superwhisper-bin
+10. Superwhisper for Linux releases: https://github.com/superultrainc/superwhisper-linux-releases
+11. Superwhisper for Linux: https://superwhisper.com/linux

@@ -35,6 +35,13 @@
 #             Sokki in the background: the app finds that row and the button from what
 #             the page sent, and tells the page (its X shows, the button
 #             lights up; then closed)
+#   key_join  a Meet call with guests: the meeting key (⌥M, through the
+#             shortcut's own handler) presses the row's "Meet": records,
+#             would open meet.google.com, and the recording carries the
+#             event (its title and guests) from the start
+#   key_record  a phone call, no link: the key only records (nothing to
+#             open), the row's page is told "phone"
+#   key_none  no reminder up: the key starts a meeting, then stops it
 #   calendar_error  the calendar fails first ({"error": …}, as when
 #             EventKit refuses, 2026-11-30): the log says so; once it reads
 #             again the row shows (then closed)
@@ -53,7 +60,7 @@ LOG="$HOME/Library/Logs/$ID/sokki.log"
 REAL_ID="$(defaults read /Applications/Sokki.app/Contents/Info.plist CFBundleIdentifier 2>/dev/null || echo org.sokki.app)"
 SOKKI_SETTINGS="${SOKKI_SETTINGS:-$HOME/Library/Application Support/$REAL_ID/settings_store.json}"
 ACTIONS=("$@")
-[[ ${#ACTIONS[@]} -gt 0 ]] || ACTIONS=(join join_screen join_screen_denied record record_screen record_screen_hang close settings calendar_error google shared hover during)
+[[ ${#ACTIONS[@]} -gt 0 ]] || ACTIONS=(join join_screen join_screen_denied record record_screen record_screen_hang close settings calendar_error google shared hover during key_join key_record key_none)
 
 quit_test_app() {
   pkill -TERM -f "^$TESTAPP/Contents/MacOS/" 2>/dev/null || return 0
@@ -118,6 +125,13 @@ events() {
     def mine: {calendar: "Mara", calendar_owner: "mailto:mara@firma.example", calendar_self: "mara@firma.example"};
     if $first == "in_person" then
       [ev("A Kaffee mit Lena"; 40; 30; null)]
+    elif $first == "meet" then
+      [ev("B Wochenplanung Herbstaktion"; 40; 30; "https://meet.google.com/abc-defg-hij")
+         + {attendees: [person("Anna"), person("Jonas")]}]
+    elif $first == "phone" then
+      [ev("Rückruf Angebot"; 40; 30; null) + {notes: "Ich rufe dich an: +49 171 2345678"}]
+    elif $first == "none" then
+      []
     elif $first == "shared" then
       [ev("A Design-Review Website"; 40; 60; "https://zoom.us/j/123456789?pwd=made-up") + mine,
        ev("B Wochenplanung Herbstaktion"; 40; 30; "https://meet.google.com/abc-defg-hij") + mine,
@@ -139,6 +153,11 @@ for action in "${ACTIONS[@]}"; do
   first=calls; [[ "$action" == record* ]] && first=in_person
   click="$action"
   [[ "$action" == shared ]] && { first=shared; click=join; }
+  case "$action" in
+    key_join) first=meet; click=key ;;
+    key_record) first=phone; click=key ;;
+    key_none) first=none; click=none ;;
+  esac
   fail_env=()
   case "$action" in
     join_screen_denied) click=join_screen; fail_env=(--env SOKKI_TEST_SCREEN_FAIL=denied) ;;
@@ -150,6 +169,7 @@ for action in "${ACTIONS[@]}"; do
     click=join
     pointer_env=(--env SOKKI_TEST_REMINDER_DURING=1)
   fi
+  [[ "$action" == key_none ]] && pointer_env=(--env SOKKI_TEST_MEETING_KEY=1)
   if [[ "$action" == hover ]]; then
     click=close
     # Second row: 14 + 56 + 8 = 78 to 134 px down; its screen half at the
@@ -185,18 +205,20 @@ for action in "${ACTIONS[@]}"; do
   END=$(( $(date +%s) + 60 ))
   while (( $(date +%s) < END )); do
     sleep 1
-    grep -q "Test mode: reminder done" "$WORK/log.txt" || continue
+    grep -qE "Test mode: (reminder|meeting key) done" "$WORK/log.txt" || continue
     # A hanging capture gives up 15 s after the click.
     [[ "$action" != record_screen_hang ]] || grep -q "Screen video: not recorded" "$WORK/log.txt" || continue
     break
   done
   { kill $TAILPID; wait $TAILPID; } 2>/dev/null || true
   echo "== $action"
-  grep -E "Meeting reminder|reminder mouse|Calendar( unreadable| readable|: [0-9])|Google Calendar|Test mode: (reminder|recording after|would open|notice|a problem)|Screen video" "$WORK/log.txt" || true
+  grep -E "Meeting reminder|reminder mouse|Calendar( unreadable| readable|: [0-9])|Google Calendar|Test mode: (reminder|recording|would open|notice|a problem|the meeting key|meeting key)|Meeting (start|stop) via|Screen video" "$WORK/log.txt" || true
   ok=1
   grep -q "Meeting reminder: watcher started" "$WORK/log.txt" || ok=0
-  grep -q "Meeting reminder shown: " "$WORK/log.txt" || ok=0
-  grep -q "Test mode: reminder done, back on screen: false" "$WORK/log.txt" || ok=0
+  if [[ "$action" != key_none ]]; then
+    grep -q "Meeting reminder shown: " "$WORK/log.txt" || ok=0
+    grep -q "Test mode: reminder done, back on screen: false" "$WORK/log.txt" || ok=0
+  fi
   case "$action" in
     join)
       grep -q "Meeting reminder shown: 2 row(s): Zoom, Meet" "$WORK/log.txt" || ok=0
@@ -257,6 +279,30 @@ for action in "${ACTIONS[@]}"; do
       # broken"); tests/banner-hover.spec.ts checks the page draws it.
       grep -q "Test mode: reminder mouse on button Some(7)" "$WORK/log.txt" || ok=0
       grep -q "Meeting reminder closed" "$WORK/log.txt" || ok=0 ;;
+    key_join)
+      grep -q "Meeting reminder shown: 1 row(s): Meet" "$WORK/log.txt" || ok=0
+      grep -q "Test mode: the meeting key is pressed" "$WORK/log.txt" || ok=0
+      grep -q "Meeting reminder answered with the meeting key: join" "$WORK/log.txt" || ok=0
+      grep -q "Meeting reminder: join (Meet) → recording" "$WORK/log.txt" || ok=0
+      grep -q "would open the call link (meet.google.com)" "$WORK/log.txt" || ok=0
+      grep -q "carries its event (2 guest(s), title set)" "$WORK/log.txt" || ok=0
+      grep -q 'Test mode: recording meeting-[0-9-]*: title Some("B Wochenplanung Herbstaktion"), event kept: true' "$WORK/log.txt" || ok=0
+      grep -q "Meeting start via the meeting shortcut" "$WORK/log.txt" && ok=0 ;;
+    key_record)
+      grep -q "Meeting reminder shown: 1 row(s): in person" "$WORK/log.txt" || ok=0
+      grep -q "Meeting reminder answered with the meeting key: record" "$WORK/log.txt" || ok=0
+      grep -q "Meeting reminder: record (in person) → recording" "$WORK/log.txt" || ok=0
+      grep -q 'title Some("Rückruf Angebot"), event kept: true' "$WORK/log.txt" || ok=0
+      grep -q "would open" "$WORK/log.txt" && ok=0
+      grep -q "Meeting start via the meeting shortcut" "$WORK/log.txt" && ok=0 ;;
+    key_none)
+      grep -q "Test mode: meeting key with 0 reminder row(s) up" "$WORK/log.txt" || ok=0
+      grep -q "Meeting start via the meeting shortcut" "$WORK/log.txt" || ok=0
+      grep -q "Test mode: recording after the first press: Some" "$WORK/log.txt" || ok=0
+      grep -q "Meeting stop via the meeting shortcut" "$WORK/log.txt" || ok=0
+      grep -q "Test mode: recording after the second press: None" "$WORK/log.txt" || ok=0
+      grep -q "answered with the meeting key" "$WORK/log.txt" && ok=0
+      grep -q "would open" "$WORK/log.txt" && ok=0 ;;
     calendar_error)
       grep -q "Calendar unreadable: made-up EventKit failure" "$WORK/log.txt" || ok=0
       grep -q "Meeting reminder: idle, the calendar can't be read" "$WORK/log.txt" || ok=0

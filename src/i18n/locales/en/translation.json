@@ -1586,7 +1586,11 @@
       "joinScreen": "Join with screen",
       "recordScreen": "Record with screen",
       "joinScreenLabel": "Join in {{service}} and record sound and screen with Sokki",
-      "recordScreenLabel": "Record sound and screen with Sokki"
+      "recordScreenLabel": "Record sound and screen with Sokki",
+      "phone": "Phone call",
+      "inPerson": "In person",
+      "noLink": "No link",
+      "left": "{{left}} min left"
     },
     "folder": {
       "all": "All",

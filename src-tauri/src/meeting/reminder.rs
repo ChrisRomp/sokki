@@ -16,8 +16,10 @@
 //! takes the microphone, the rows go ([`call_started`]); a recording started
 //! here means detection doesn't ask again (`detect.rs`).
 //!
-//! Test mode: `SOKKI_TEST_REMINDER=<join|record|join_screen|record_screen|close|settings>` with
-//! `SOKKI_TEST_CALENDAR` clicks that in the first row once it shows; the
+//! Test mode: `SOKKI_TEST_REMINDER=<join|record|join_screen|record_screen|close|settings|key>` with
+//! `SOKKI_TEST_CALENDAR` clicks that in the first row once it shows (`key`
+//! presses the meeting key through the shortcut's own handler instead);
+//! `SOKKI_TEST_MEETING_KEY=1` presses the key twice with no row up; the
 //! window is built hidden and the link is logged, not opened
 //! (`scripts/test-meeting-reminder.sh`; `SOKKI_TEST_OPEN_LINK=1` opens it,
 //! for the night run's front-app check).
@@ -26,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use meeting_mail::reminder::{due_with_lead, Reminder};
+use meeting_mail::reminder::{due_with_lead, Place, Reminder};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -135,6 +137,7 @@ pub fn spawn(app: &AppHandle) {
             let app = app.clone();
             move || {
                 test_meeting_before(&app);
+                test_meeting_key(&app);
                 loop {
                     tick(&app);
                     std::thread::sleep(TICK);
@@ -472,6 +475,7 @@ pub fn act(app: &AppHandle, key: &str, action: &str) -> Result<(), String> {
                         row.service.as_deref().unwrap_or("in person"),
                         begun.elapsed().as_millis()
                     );
+                    carry_event(app, id, &row);
                     if join {
                         *JOINED.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((id.clone(), Instant::now()));
@@ -525,6 +529,25 @@ pub fn open_call_settings(app: &AppHandle) {
 /// from the chat row's gear (`super::chat_notice`).
 pub fn open_chat_settings(app: &AppHandle) {
     open_settings_at(app, "chat");
+}
+
+/// The recording started from a row belongs to that row's event: it gets
+/// the event's title at once and keeps the event, so its guests are known
+/// while it records. Without this the event was matched only by time, which
+/// a recording started three minutes early doesn't overlap: the list said
+/// "Google Meet, 09:57" and named no guests until the meeting was processed.
+fn carry_event(app: &AppHandle, id: &str, row: &Reminder) {
+    let store = app.state::<Arc<super::store::MeetingStore>>();
+    let guests = super::voices::keep_event(&store, id, &row.event);
+    let mut titled = false;
+    let _ = store.update(id, |r| {
+        titled = super::title::set_provisional(r, &row.event.title)
+    });
+    super::emit_changed(app, id);
+    log::info!(
+        "Meeting reminder: recording {id} carries its event ({guests} guest(s), title {})",
+        if titled { "set" } else { "not set" }
+    );
 }
 
 fn service_of(row: &Reminder) -> Option<meeting_mail::calendar::Service> {
@@ -605,13 +628,26 @@ fn test_click(app: &AppHandle, row: &Reminder) {
             1
         };
         std::thread::sleep(Duration::from_secs(wait));
-        let result = act(&app, &key, &action);
-        log::info!("Test mode: reminder {action}: {result:?}");
-        if action.starts_with("join") || action.starts_with("record") {
+        if action == "key" {
+            // The meeting key, through the shortcut's own handler: what ⌥M
+            // does with the row up (D4).
+            press_meeting_key(&app);
+        } else {
+            let result = act(&app, &key, &action);
+            log::info!("Test mode: reminder {action}: {result:?}");
+        }
+        if action == "key" || action.starts_with("join") || action.starts_with("record") {
             std::thread::sleep(Duration::from_secs(3));
             let recording = app.state::<Arc<MeetingManager>>().active_id();
             log::info!("Test mode: recording after the reminder: {recording:?}");
-            if recording.is_some() {
+            if let Some(id) = &recording {
+                let store = app.state::<Arc<super::store::MeetingStore>>();
+                let title = store.get(id).and_then(|r| r.title);
+                let event = store
+                    .audio_dir(id)
+                    .join(super::voices::EVENT_FILE)
+                    .is_file();
+                log::info!("Test mode: recording {id}: title {title:?}, event kept: {event}");
                 let _ = super::stop_meeting(&app);
             }
         }
@@ -619,6 +655,41 @@ fn test_click(app: &AppHandle, row: &Reminder) {
         std::thread::sleep(TICK * 2);
         let back = with_state(|s| s.shown.iter().any(|r| r.key == key));
         log::info!("Test mode: reminder done, back on screen: {back}");
+    });
+}
+
+/// The meeting key as the global shortcut fires it (`actions.rs`).
+fn press_meeting_key(app: &AppHandle) {
+    match crate::actions::ACTION_MAP.get("meeting") {
+        Some(a) => {
+            log::info!("Test mode: the meeting key is pressed");
+            a.start(app, "meeting", "test");
+            a.stop(app, "meeting", "test");
+        }
+        None => log::warn!("Test mode: no meeting action"),
+    }
+}
+
+/// Test mode: `SOKKI_TEST_MEETING_KEY=1` presses the meeting key with no
+/// reminder up, twice: it starts a meeting, then stops it, as always.
+fn test_meeting_key(app: &AppHandle) {
+    if !crate::test_mic::active() || std::env::var_os("SOKKI_TEST_MEETING_KEY").is_none() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        let shown = with_state(|s| s.shown.len());
+        log::info!("Test mode: meeting key with {shown} reminder row(s) up");
+        press_meeting_key(&app);
+        std::thread::sleep(Duration::from_secs(3));
+        let recording = app.state::<Arc<MeetingManager>>().active_id();
+        log::info!("Test mode: recording after the first press: {recording:?}");
+        press_meeting_key(&app);
+        std::thread::sleep(Duration::from_secs(2));
+        let recording = app.state::<Arc<MeetingManager>>().active_id();
+        log::info!("Test mode: recording after the second press: {recording:?}");
+        log::info!("Test mode: meeting key done");
     });
 }
 
@@ -645,6 +716,8 @@ struct Row<'a> {
     start: f64,
     end: f64,
     service: Option<&'a str>,
+    /// Without a call link: what the event offers instead.
+    place: Option<&'a Place>,
 }
 
 fn show(app: &AppHandle, rows: &[Reminder]) -> bool {
@@ -656,6 +729,7 @@ fn show(app: &AppHandle, rows: &[Reminder]) -> bool {
             start: r.start,
             end: r.end,
             service: r.service.as_deref(),
+            place: r.place.as_ref(),
         })
         .collect();
     let json = serde_json::to_string(&data).unwrap_or_else(|_| "[]".into());

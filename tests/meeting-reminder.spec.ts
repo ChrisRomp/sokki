@@ -19,6 +19,10 @@ type Row = {
   start: number;
   end: number;
   service: string | null;
+  place?:
+    | { kind: "phone" | "in_person"; text: string }
+    | { kind: "nothing" }
+    | null;
 };
 const row = (
   title: string,
@@ -206,7 +210,17 @@ test("two at once: a row each, each with its own button", async ({ page }) => {
 test("in person: microphone and Record, which only records", async ({
   page,
 }) => {
-  await openReminder(page, [row("Kaffee mit Lena", 50, 30, null)], "de");
+  await openReminder(
+    page,
+    [
+      {
+        ...row("Kaffee mit Lena", 50, 30, null),
+        place: { kind: "in_person", text: "Café am Markt" },
+      },
+    ],
+    "de",
+  );
+  await expect(page.locator(".reminder-time")).toHaveText(/ · Vor Ort$/);
   const go = page.locator(".reminder-go");
   await expect(go).toHaveText("Aufnehmen");
   await expect(go).toHaveAttribute("aria-label", "Mit Sokki aufnehmen");
@@ -214,6 +228,104 @@ test("in person: microphone and Record, which only records", async ({
   await shot(page, "in-person-de");
   await go.click();
   await expect.poll(() => actions(page)).toEqual(["record:Kaffee mit Lena"]);
+});
+
+// Robin 2026-12-15: a reminder for a call by phone showed "Aufnehmen ⌥M"
+// and nothing else, so he took it for a Meet ("it wasn't clear to me that
+// it's gonna be via phone"). Without a call link the time line says what
+// the event offers; the button and the key only record.
+for (const [name, place, kind, sub] of [
+  [
+    "phone",
+    { kind: "phone", text: "+49 171 2345678" },
+    "Telefonat",
+    "Rückruf Angebot · +49 171 2345678",
+  ],
+  [
+    "place",
+    { kind: "in_person", text: "Café am Markt" },
+    "Vor Ort",
+    "Rückruf Angebot · Café am Markt",
+  ],
+  ["nothing", { kind: "nothing" }, "Kein Link", "Rückruf Angebot"],
+] as const)
+  test(`no call link (${name}): the row says what there is, the key records`, async ({
+    page,
+  }) => {
+    await openReminder(
+      page,
+      [{ ...row("Rückruf Angebot", 50, 30, null), place }],
+      "de",
+      "option+m",
+    );
+    const r = page.getByRole("dialog", { name: "Rückruf Angebot" });
+    await expect(r.locator(".reminder-time")).toHaveText(
+      new RegExp(`^\\d{1,2}:\\d{2} · ${kind}$`),
+    );
+    await expect(r.locator(".reminder-title")).toHaveText(sub);
+    const go = r.locator(".reminder-go");
+    await expect(go).toHaveText("Aufnehmen⌥M");
+    await expect(go).toHaveAttribute("aria-label", "Mit Sokki aufnehmen");
+    await fits(page, 1);
+    // Nothing is cut: the place fits next to the button.
+    await shot(page, `no-link-${name}-de`);
+    // The kind and the title are never cut; the number or place gets
+    // what is left (here all of it for a short title, below).
+    for (const part of [".reminder-time", ".reminder-sub-title"]) {
+      for (const e of await r.locator(part).all()) {
+        const [scroll, client] = await e.evaluate((e) => [
+          e.scrollWidth,
+          e.clientWidth,
+        ]);
+        expect(scroll, `${part} ${scroll}/${client}`).toBeLessThanOrEqual(
+          client,
+        );
+      }
+    }
+    await go.click();
+    await expect.poll(() => actions(page)).toEqual(["record:Rückruf Angebot"]);
+  });
+
+test("no call link, a short title: the whole number fits", async ({ page }) => {
+  await openReminder(
+    page,
+    [
+      {
+        ...row("Anruf", 50, 30, null),
+        place: { kind: "phone", text: "+49 171 2345678" },
+      },
+    ],
+    "de",
+    "option+m",
+  );
+  const detail = page.locator(".reminder-detail");
+  await expect(detail).toHaveText(" · +49 171 2345678");
+  const [scroll, client] = await detail.evaluate((e) => [
+    e.scrollWidth,
+    e.clientWidth,
+  ]);
+  expect(scroll).toBeLessThanOrEqual(client);
+  await shot(page, "no-link-short-title-de");
+});
+
+test("no call link, running: what is left and the place", async ({ page }) => {
+  await openReminder(
+    page,
+    [
+      {
+        ...row("Rückruf Angebot", -300, 30, null),
+        place: { kind: "phone", text: "+49 171 2345678" },
+      },
+    ],
+    "en",
+  );
+  await expect(page.locator(".reminder-time")).toHaveText(
+    "25 min left · Phone call",
+  );
+  await expect(page.locator(".reminder-title")).toHaveText(
+    "Rückruf Angebot · +49 171 2345678",
+  );
+  await shot(page, "no-link-running-en");
 });
 
 test("X closes, the gear opens the settings", async ({ page }) => {

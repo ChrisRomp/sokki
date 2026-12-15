@@ -1,0 +1,31 @@
+#!/bin/bash
+# Scene 1: install Sokki with the one-liner in Omarchy's terminal, then open its panel.
+# Needs a guest without Sokki and $OMARCHY_VM_PASSWORD_FILE (the installer asks for sudo once).
+D=$(dirname "$0"); V=$D/v
+q() { ssh -o BatchMode=yes "${SOKKI_VM_SSH:-omarchy-vm}" "$@" 2>/dev/null; }
+$V prep
+$V rec 01-install
+sleep 2
+$V keys super-ret; sleep 2.5
+$V mark typing
+$V type 'curl -fsSL https://sokki.org/omarchy | bash -s -- --no-llm'; sleep 0.8
+$V keys ret
+$V mark started
+# Answer what the installer waits for: sudo's password (a sudo with no child
+# yet), then the dictation question (the installer itself waiting on input).
+pw=0
+for i in $(seq 1 900); do
+  pid=$(q 'pgrep -f "^bash -s -- --no-llm" | head -1')
+  [ -z "$pid" ] && [ "$i" -gt 5 ] && break
+  st=$(q "for p in \$(pgrep -x sudo); do [ -z \"\$(pgrep -P \$p)\" ] && echo prompt; done; [ -n \"$pid\" ] && [ -z \"\$(pgrep -P $pid)\" ] && echo reading")
+  if grep -q prompt <<<"$st"; then sleep 1.5; $V mark password; $V pw; pw=1; sleep 5; continue; fi
+  if [ $pw = 1 ] && grep -q reading <<<"$st"; then sleep 2; $V mark question; $V type y; sleep 0.6; $V keys ret; sleep 4; continue; fi
+  sleep 1
+done
+$V mark done
+sleep 5
+$V keys super-w; sleep 2.5
+$V mark panel
+$V keys super-ctrl-m; sleep 6
+$V keys esc; sleep 2
+$V stop

@@ -1,0 +1,38 @@
+#!/bin/bash
+# Helpers for the scene videos (README "Scene videos").
+#   v prep | rec NAME | mark NAME | stop | keys KEY... | type TEXT | pw
+# Videos and their marks go to <repo>/vm-share/video (~/vm-share/video in the guest).
+# The guest's password comes from $OMARCHY_VM_PASSWORD_FILE (a file on the Mac, mode 600).
+VMT=$(cd "$(dirname "$0")/.." && pwd)
+vm() { "$VMT/vm" "$@" 2>&1 | grep -v cpuid; }
+case $1 in
+prep)
+  # A clean, 1080p desktop, no stray windows or notifications, the virtual
+  # devices on, and a sink that mixes both sides of a call for the recorder.
+  vm 'mkdir -p ~/vm-share/video; pkill -x foot; pkill -x omawrite; pkill -f user-data-dir=/tmp/sokki-chrome; sleep 0.5
+    hyprctl eval "hl.monitor({ output = \"Virtual-1\", mode = \"1920x1080@60\", position = \"0x0\", scale = 1.5 })" >/dev/null
+    omarchy-shell notifications dismissAll >/dev/null
+    bash ~/vm-share/safe-audio.sh on >/dev/null
+    if ! pactl list short sinks | grep -q sokki_demo_mix; then
+      pactl load-module module-null-sink sink_name=sokki_demo_mix >> /tmp/sokki-vmcall/modules
+      pactl load-module module-loopback source=sokki_test_speakers.monitor sink=sokki_demo_mix latency_msec=20 >> /tmp/sokki-vmcall/modules
+      pactl load-module module-loopback source=sokki_test_micfeed.monitor sink=sokki_demo_mix latency_msec=20 >> /tmp/sokki-vmcall/modules
+    fi
+    bash ~/vm-share/safe-audio.sh check | tail -1'
+  # The first key after a pause gets lost; spend it on a harmless one.
+  python3 "$VMT/qmp.py" keys shift_r >/dev/null; sleep 1 ;;
+rec)
+  # PRESET=ultrafast leaves more CPU to Sokki (wtype stutters under load, KNOWN_ISSUES OM16).
+  vm "rm -f ~/vm-share/video/$2-raw.mp4 ~/vm-share/video/$2-marks.txt; echo $2 > /tmp/scene
+    (setsid wf-recorder -y -f ~/vm-share/video/$2-raw.mp4 -a sokki_demo_mix.monitor -c libx264 -r 30 -p preset=${PRESET:-veryfast} -p crf=22 > /tmp/wf.log 2>&1 < /dev/null &)
+    sleep 2; echo \"start \$(date +%s.%N)\" >> ~/vm-share/video/$2-marks.txt" ;;
+mark)
+  vm "echo \"$2 \$(date +%s.%N)\" >> ~/vm-share/video/\$(cat /tmp/scene)-marks.txt" ;;
+stop)
+  vm 'echo "end $(date +%s.%N)" >> ~/vm-share/video/$(cat /tmp/scene)-marks.txt; pkill -INT -x wf-recorder; sleep 2; tail -2 /tmp/wf.log' ;;
+keys) shift; python3 "$VMT/qmp.py" keys "$@" ;;
+type) python3 "$VMT/qmp.py" type "$2" ;;
+pw) python3 "$VMT/qmp.py" type "$(cat "${OMARCHY_VM_PASSWORD_FILE:?a file with the guest password, mode 600}")" >/dev/null
+    python3 "$VMT/qmp.py" keys ret >/dev/null ;;
+*) sed -n '2,5p' "$0"; exit 2 ;;
+esac

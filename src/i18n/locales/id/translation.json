@@ -1586,7 +1586,11 @@
       "joinScreen": "Gabung dengan layar",
       "recordScreen": "Rekam dengan layar",
       "joinScreenLabel": "Gabung di {{service}} dan rekam suara serta layar dengan Sokki",
-      "recordScreenLabel": "Rekam suara dan layar dengan Sokki"
+      "recordScreenLabel": "Rekam suara dan layar dengan Sokki",
+      "phone": "Panggilan telepon",
+      "inPerson": "Tatap muka",
+      "noLink": "Tanpa tautan",
+      "left": "sisa {{left}} mnt"
     },
     "folder": {
       "all": "Semua",

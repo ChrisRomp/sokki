@@ -1586,7 +1586,11 @@
       "joinScreen": "Uneix-te amb la pantalla",
       "recordScreen": "Enregistra amb la pantalla",
       "joinScreenLabel": "Uneix-te a {{service}} i enregistra so i pantalla amb Sokki",
-      "recordScreenLabel": "Enregistra so i pantalla amb Sokki"
+      "recordScreenLabel": "Enregistra so i pantalla amb Sokki",
+      "phone": "Trucada",
+      "inPerson": "En persona",
+      "noLink": "Sense enllaç",
+      "left": "queden {{left}} min"
     },
     "folder": {
       "all": "Totes",

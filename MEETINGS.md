@@ -540,8 +540,16 @@ and
 [Erinnerung-Einstellungen](https://claude.ai/artifact/CgS3dPVoeBLAUoJ2Lt1FFF#artboard-Erinnerung-Einstellungen);
 screenshots of the built window in `docs/assets/meeting-reminder/`): the Sokki mark, the time and title, a gear, and one button.
 With a call link the button names the service ("Zoom", "Meet", "Teams") and
-joins it: the recording starts first, then the link opens. In person it says
-"Record". The button's right half, a screen icon, does the same
+joins it: the recording starts first, then the link opens. Without a call
+link it says "Record", and the time line says what the event offers instead
+of a call: "10:00 · Telefonat" over "Rückruf · +49 171 2345678" (a phone
+number in the location, link or notes), "10:00 · Vor Ort" over "Kaffee ·
+Café am Markt" (the location), or "10:00 · Kein Link" (nothing);
+`meeting_mail::reminder::place`, built 15.12.2026 as version A, Robin's pick
+of four still open (`docs/research/reminder-without-link-2026-12.md`). A
+recording the reminder starts (button or ⌥M) carries its event: guests and
+the event's title from the first second (`event.json`), not "Google Meet,
+10:00" until the summary. The button's right half, a screen icon, does the same
 and records the screen too ("Meeting with screen"); its hint "Mit Bildschirm
 beitreten" shows below it on hover. Once the meeting has begun, the time
 says "seit 3 Min. · noch 27 Min." and a thin bar fills. The X (on hover) closes a row; ignoring or

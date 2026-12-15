@@ -1586,7 +1586,11 @@
       "joinScreen": "画面ありで参加",
       "recordScreen": "画面ありで録画",
       "joinScreenLabel": "{{service}} に参加して Sokki で音声と画面を録画",
-      "recordScreenLabel": "Sokki で音声と画面を録画"
+      "recordScreenLabel": "Sokki で音声と画面を録画",
+      "phone": "電話",
+      "inPerson": "対面",
+      "noLink": "リンクなし",
+      "left": "残り{{left}}分"
     },
     "folder": {
       "all": "すべて",

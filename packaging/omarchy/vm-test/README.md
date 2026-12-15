@@ -17,6 +17,7 @@ microphone is not silent.
 | `share/fakemeet/` | The call page (mic open, the other people's voices after a delay) |
 | `share/meetcall.sh setup\|join URL a\|b\|play\|hangup\|cleanup` | A real call over a real server: guest A (you, recorded) and guest B (the other side, on its own virtual mic and speakers that Sokki never hears) |
 | `qmp.py click X Y` | A mouse click at a screen pixel (1400x1050; see below) |
+| `scenes/1-install` … `4-dictation`, `scenes/cut` | The scene videos (end of this file); `scenes/v` holds their helpers, and the guest password comes from `$OMARCHY_VM_PASSWORD_FILE` |
 
 Once:
 
@@ -87,17 +88,40 @@ Learned the hard way (12 Dec 2026, a fresh VM on Omarchy 4.6.1):
   '<cmd>; echo $? > /tmp/done'`), and when a `sudo` without a child process
   waits, type the password with `qmp.py type` + `qmp.py keys ret`. Keep the
   password in a file on the Mac with mode 600, never in the repo.
-- On 4.6.1 (Hyprland 0.57.2) the VM shows no picture at all: `grim` returns
-  transparent frames, `wf-recorder` a flat dark frame, the QEMU window
-  stays black, also after a power cycle and on a headless output
-  (`hyprctl output create headless`). Hyprland's renderer gets GLES 3.0
-  from the VM's virgl GPU, not 3.2. Input still works. Test through what the
-  shell writes instead: `dbus-monitor --session
+- On 4.6.1 (Hyprland 0.57.2) the VM shows no picture out of the box:
+  `grim` returns transparent frames, `wf-recorder` a flat dark frame, the
+  QEMU window stays black. Hyprland's renderer gets GLES 3.0 from the VM's
+  virgl GPU, not 3.2. Fixed 14 Dec by drawing on the CPU: put these lines in
+  the guest's `~/.config/uwsm/env` and reboot
+  (`hyprctl dispatch "hl.dsp.exec_cmd(\"systemctl reboot\")"`):
+
+  ```
+  export GBM_ALWAYS_SOFTWARE=1
+  export LIBGL_ALWAYS_SOFTWARE=1
+  ```
+
+  Hyprland's log then says `Renderer: llvmpipe`, and Omarchy turns its
+  animations off for a software session. `LIBGL_ALWAYS_SOFTWARE` alone isn't
+  enough (stale frames stack up in the bar); `debug:damage_tracking=0` gives
+  a black picture. Without a picture you can still test through what the
+  shell writes: `dbus-monitor --session
   "interface=org.freedesktop.Notifications,member=Notify"` shows what a
   notification sends, and `~/.local/state/omarchy/notifications/live.json`
   and `history.json` show how the shell took it (`closed_reason`
   `silenced` = held back by Do Not Disturb, `omarchy-shell notifications
   setDnd true|false`).
+- Try Omarchy's display sync (`omarchy-native-display-sync`) puts the QEMU
+  window's 800x600 back on every Hyprland reload, and Sokki's setup reloads
+  Hyprland; `wf-recorder` then stalls ("Failed to copy frame"). Pin the
+  size with a named output in `~/.config/hypr/monitors.lua`, which wins over
+  the sync's catch-all rule:
+  `hl.monitor({ output = "Virtual-1", mode = "1920x1080@60", position = "0x0", scale = 1.5 })`.
+- Apps started through `./vm` don't get the session's software-GL variables
+  (`vm` copies only Omarchy's, Wayland's, Hyprland's, D-Bus's and Qt's), so
+  their windows stay black or transparent. Start windows through Hyprland:
+  `hyprctl dispatch "hl.dsp.exec_cmd(\"omawrite\")"`. Chromium also needs
+  `--disable-gpu`, or its window stays white
+  (`SOKKI_CHROME_FLAGS=--disable-gpu share/browsercall.sh start`).
 - Hyprland 0.57 takes Lua in `hyprctl dispatch`:
   `hyprctl dispatch "hl.dsp.exec_cmd(\"foot\")"`,
   `hyprctl dispatch "hl.dsp.dpms({ action = \"on\" })"`.
@@ -123,3 +147,26 @@ recording, note, naming a speaker, opening the note, dictation) with
 `wf-recorder`, sound from a virtual mix of both sides, and timestamps in
 `vm-share/demo/marks.txt`; `./edit-demo` cuts it (the note-writing wait sped
 up and labelled) into `vm-share/demo/sokki-omarchy-demo.mp4`.
+
+Scene videos (14 Dec 2026): `scenes/` films four short takes, one per
+script: `1-install` (the one-liner, sudo and the dictation question
+answered, the panel), `2-omarchy` (launcher, menu search, Trigger >
+Capture), `3-meeting` (browser call, "Record this call?", recording,
+note, naming a speaker, the note in Omawrite) and `4-dictation` (Alt +
+Space into Omawrite). They need the software-rendering lines above, the
+1080p pin and a fresh guest for `1-install`. `scenes/cut` cuts them into
+captioned clips and one full video (see its header). `4-dictation`
+plays `vm-share/demo/dictation.wav`:
+`say -v Samantha -o d.aiff "Note for the team: the launch moves to Monday. Ben sends the final copy by Friday." && ffmpeg -i d.aiff -ar 16000 -ac 1 vm-share/demo/dictation.wav`.
+
+- The Omarchy menu (Super + Space) lags under software rendering: type one
+  key at a time with a short pause, and allow about 2 s per menu level. Esc
+  first clears the search; a second Esc closes the menu.
+- The first key after a pause gets lost; `v prep` spends it on Shift.
+- In Sokki's panel the first arrow key only wakes the cursor; Enter in a
+  name field saves, and the row disappears.
+- Film with the summary model only in a 12 GB VM
+  (`OMARCHY_QEMU_GPU_MEMORY_MIB=12288`); in 4 GB the note says "No summary
+  was created".
+- Copy the videos out and delete the raw takes and the demo meetings in the
+  guest (`sokki meeting delete ID`, `~/Documents/Sokki`) right after.

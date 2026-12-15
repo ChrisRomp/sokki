@@ -1586,7 +1586,11 @@
       "joinScreen": "Влез с екрана",
       "recordScreen": "Записвай с екрана",
       "joinScreenLabel": "Влез в {{service}} и записвай звук и екран със Sokki",
-      "recordScreenLabel": "Записвай звук и екран със Sokki"
+      "recordScreenLabel": "Записвай звук и екран със Sokki",
+      "phone": "Телефонен разговор",
+      "inPerson": "На място",
+      "noLink": "Без линк",
+      "left": "още {{left}} мин"
     },
     "folder": {
       "all": "Всички",

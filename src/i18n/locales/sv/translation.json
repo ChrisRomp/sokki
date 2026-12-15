@@ -1586,7 +1586,11 @@
       "joinScreen": "Gå med med skärm",
       "recordScreen": "Spela in med skärm",
       "joinScreenLabel": "Gå med i {{service}} och spela in ljud och skärm med Sokki",
-      "recordScreenLabel": "Spela in ljud och skärm med Sokki"
+      "recordScreenLabel": "Spela in ljud och skärm med Sokki",
+      "phone": "Telefonsamtal",
+      "inPerson": "På plats",
+      "noLink": "Ingen länk",
+      "left": "{{left}} min kvar"
     },
     "folder": {
       "all": "Alla",

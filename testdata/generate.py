@@ -209,7 +209,7 @@ def scenario_demo_en():
         ("system", "R2", reed, "en", "I can do that tomorrow on my Framework. If it passes, Friday works for me.", None),
         ("mic", "Me", me, "en", "Great. Then let's decide: we ship on Friday if the laptop test passes.", None),
         ("system", "R1", sam, "en", "Agreed. I'll write the release notes and record a short demo video.", None),
-        ("mic", "Me", me, "en", "Perfect. I'll send the demo to D H H once it's out. Thanks, both of you.", None),
+        ("mic", "Me", me, "en", "Perfect. I'll send the demo round once it's out. Thanks, both of you.", None),
     ]
     tracks, truth, total = place(turns)
     delay = int(0.04 * SR)

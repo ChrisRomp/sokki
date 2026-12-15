@@ -1586,7 +1586,11 @@
       "joinScreen": "Ekranla katıl",
       "recordScreen": "Ekranla kaydet",
       "joinScreenLabel": "{{service}} ile katıl, sesi ve ekranı Sokki ile kaydet",
-      "recordScreenLabel": "Sesi ve ekranı Sokki ile kaydet"
+      "recordScreenLabel": "Sesi ve ekranı Sokki ile kaydet",
+      "phone": "Telefon görüşmesi",
+      "inPerson": "Yüz yüze",
+      "noLink": "Bağlantı yok",
+      "left": "{{left}} dk kaldı"
     },
     "folder": {
       "all": "Tümü",

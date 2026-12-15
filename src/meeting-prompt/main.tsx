@@ -281,7 +281,15 @@ type ReminderRow = {
   end: number;
   /** "Zoom", "Meet", "Teams" …; null: in person, the button only records. */
   service: string | null;
+  /** Without a call link: what the event offers instead (reminder.rs
+   * `Place`). */
+  place?: ReminderPlace | null;
 };
+
+type ReminderPlace =
+  | { kind: "phone"; text: string }
+  | { kind: "in_person"; text: string }
+  | { kind: "nothing" };
 
 const readRows = (): ReminderRow[] => {
   try {
@@ -294,6 +302,20 @@ const readRows = (): ReminderRow[] => {
 
 const act = (key: string, action: string) =>
   void commands.meetingReminderAction(key, action);
+
+/** What an event without a call link offers: the kind in words for the
+ * time line ("Telefonat", "Vor Ort", "Kein Link") and the number or place
+ * for after the title. */
+const placeText = (
+  place: ReminderPlace | null | undefined,
+  t: (key: string) => string,
+): { kind: string; detail: string | null } => {
+  if (place?.kind === "phone")
+    return { kind: t("meetings.reminder.phone"), detail: place.text };
+  if (place?.kind === "in_person")
+    return { kind: t("meetings.reminder.inPerson"), detail: place.text };
+  return { kind: t("meetings.reminder.noLink"), detail: null };
+};
 
 /** "10:00 – 10:30" in the app's language. */
 const clock = (s: number, locale: string) =>
@@ -349,6 +371,10 @@ const Reminder: React.FC = () => {
             1,
             Math.max(0, (now - r.start) / Math.max(1, r.end - r.start)),
           );
+          // Without a call link the time line says what the event offers
+          // instead, so nobody looks for a call to join (Robin 2026-12-15:
+          // "it wasn't clear to me that it's gonna be via phone").
+          const place = r.service ? null : placeText(r.place, t);
           const label = r.service
             ? t("meetings.reminder.joinLabel", { service: r.service })
             : t("meetings.reminder.recordLabel");
@@ -375,11 +401,28 @@ const Reminder: React.FC = () => {
               <span className="reminder-text">
                 <By />
                 <span className="reminder-time">
-                  {begun
-                    ? t("meetings.reminder.running", { since, left })
-                    : `${clock(r.start, i18n.language)} – ${clock(r.end, i18n.language)}`}
+                  {place
+                    ? begun
+                      ? t("meetings.reminder.left", { left })
+                      : clock(r.start, i18n.language)
+                    : begun
+                      ? t("meetings.reminder.running", { since, left })
+                      : `${clock(r.start, i18n.language)} – ${clock(r.end, i18n.language)}`}
+                  {place && (
+                    <span className="reminder-place"> · {place.kind}</span>
+                  )}
                 </span>
-                <span className="reminder-title">{r.title}</span>
+                {place?.detail ? (
+                  <span className="reminder-title reminder-sub">
+                    <span className="reminder-sub-title">{r.title}</span>
+                    <span className="reminder-detail">
+                      {" · "}
+                      {place.detail}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="reminder-title">{r.title}</span>
+                )}
               </span>
               <button
                 type="button"

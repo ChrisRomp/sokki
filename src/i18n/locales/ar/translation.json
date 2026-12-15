@@ -1586,7 +1586,11 @@
       "joinScreen": "انضم مع الشاشة",
       "recordScreen": "سجّل مع الشاشة",
       "joinScreenLabel": "انضم في {{service}} وسجّل الصوت والشاشة مع Sokki",
-      "recordScreenLabel": "سجّل الصوت والشاشة مع Sokki"
+      "recordScreenLabel": "سجّل الصوت والشاشة مع Sokki",
+      "phone": "مكالمة هاتفية",
+      "inPerson": "حضوريًا",
+      "noLink": "لا رابط",
+      "left": "متبقٍ {{left}} د"
     },
     "folder": {
       "all": "الكل",

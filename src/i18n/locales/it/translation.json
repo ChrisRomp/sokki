@@ -1586,7 +1586,11 @@
       "joinScreen": "Partecipa con lo schermo",
       "recordScreen": "Registra con lo schermo",
       "joinScreenLabel": "Partecipa su {{service}} e registra audio e schermo con Sokki",
-      "recordScreenLabel": "Registra audio e schermo con Sokki"
+      "recordScreenLabel": "Registra audio e schermo con Sokki",
+      "phone": "Telefonata",
+      "inPerson": "Di persona",
+      "noLink": "Nessun link",
+      "left": "ancora {{left}} min"
     },
     "folder": {
       "all": "Tutte",

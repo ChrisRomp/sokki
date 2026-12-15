@@ -1,0 +1,27 @@
+#!/bin/bash
+# Scene 4: dictation with Alt + Space into a blank page (Omawrite).
+# Needs vm-share/demo/dictation.wav (README "Scene videos"). Run with
+# PRESET=ultrafast: under full load wtype stutters (KNOWN_ISSUES OM16).
+D=$(dirname "$0"); V=$D/v
+VMT=$(cd "$D/.." && pwd)
+vm() { "$VMT/vm" "$@" 2>&1 | grep -v cpuid; }
+k() { $V keys "$@"; }
+# Omawrite restores a killed, unsaved page on its next start; start clean.
+vm 'rm -f ~/.local/share/Omacom/omawrite/recovery-*'
+$V prep
+$V rec 04-dictation
+sleep 2
+$V mark editor
+# Started through Hyprland, so it gets the session's software-GL environment.
+vm 'hyprctl dispatch "hl.dsp.exec_cmd(\"omawrite\")" >/dev/null; sleep 3.5'
+sleep 1
+$V mark dictate
+k alt-spc; sleep 0.8
+vm 'pw-play --target sokki_test_micfeed ~/vm-share/demo/dictation.wav'
+sleep 0.4; k alt-spc
+$V mark stopped
+vm 'for i in $(seq 60); do sokki status 2>/dev/null | grep -q "Dictation: Idle" && break; sleep 0.5; done'
+$V mark typed
+sleep 6
+$V stop
+vm 'pkill -x omawrite; rm -f ~/.local/share/Omacom/omawrite/recovery-*'

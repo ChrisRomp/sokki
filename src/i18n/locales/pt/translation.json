@@ -1586,7 +1586,11 @@
       "joinScreen": "Entrar com a tela",
       "recordScreen": "Gravar com a tela",
       "joinScreenLabel": "Entrar no {{service}} e gravar som e tela com o Sokki",
-      "recordScreenLabel": "Gravar som e tela com o Sokki"
+      "recordScreenLabel": "Gravar som e tela com o Sokki",
+      "phone": "Chamada telefônica",
+      "inPerson": "Presencial",
+      "noLink": "Sem link",
+      "left": "faltam {{left}} min"
     },
     "folder": {
       "all": "Todas",

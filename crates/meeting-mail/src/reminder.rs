@@ -34,6 +34,104 @@ pub struct Reminder {
     /// `None`: no call link, the button only records.
     pub service: Option<String>,
     pub link: Option<String>,
+    /// Without a call link: what the event offers instead, so the row says
+    /// at a glance that there is nothing to join (Robin 2026-12-15: "it
+    /// wasn't clear to me that it's gonna be via phone"). `None` with a link.
+    pub place: Option<Place>,
+    /// The event itself, so a recording started from the row carries its
+    /// title and guests at once (not sent to the page).
+    #[serde(skip)]
+    pub event: CalendarEvent,
+}
+
+/// What an event without a call link offers instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "text", rename_all = "snake_case")]
+pub enum Place {
+    /// A phone call: the number, as the event wrote it.
+    Phone(String),
+    /// A place to meet: the event's location.
+    InPerson(String),
+    /// Neither: no link, no number, no place in the event.
+    Nothing,
+}
+
+/// What `e` offers when it has no call link: a phone number in its
+/// location, URL or notes (the location first), else its location as a
+/// place, else nothing. A number beats a place only in the location field,
+/// so a meeting room with a number in the notes stays a place.
+pub fn place(e: &CalendarEvent) -> Place {
+    let location = e
+        .location
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
+    if let Some(n) = location.and_then(phone_number) {
+        return Place::Phone(n);
+    }
+    if let Some(l) = location.filter(|l| !l.contains("://")) {
+        return Place::InPerson(l.to_string());
+    }
+    [&e.url, &e.notes]
+        .into_iter()
+        .flatten()
+        .find_map(|t| phone_number(t))
+        .map(Place::Phone)
+        .unwrap_or(Place::Nothing)
+}
+
+/// The first phone number in `text`: a `tel:` link, or a run of digits that
+/// starts like a phone number does ("+", "0" or "(") and holds 7 to 15
+/// digits, with only spaces, dashes, dots, slashes and brackets between
+/// them. Leaves out dates, times, meeting IDs and PINs, which start
+/// otherwise or are shorter.
+pub fn phone_number(text: &str) -> Option<String> {
+    if let Some(at) = text.find("tel:") {
+        let n: String = text[at + 4..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || "+-(). /".contains(*c))
+            .collect();
+        let n = n.trim().trim_end_matches(['.', '-', '/']).trim();
+        if n.chars().filter(char::is_ascii_digit).count() >= 3 {
+            return Some(n.to_string());
+        }
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let starts = (c == '+' || c == '(' || c == '0')
+            && chars.get(i + 1).is_some_and(char::is_ascii_digit)
+            && (i == 0 || !chars[i - 1].is_alphanumeric());
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        let mut digits = 0;
+        let mut end = i;
+        while j < chars.len() {
+            let d = chars[j];
+            if d.is_ascii_digit() {
+                digits += 1;
+                end = j + 1;
+            } else if !(d == '+' && j == i) && !" -./()".contains(d) {
+                break;
+            }
+            // Two spaces or a line break end the number.
+            if d == ' ' && chars.get(j + 1) == Some(&' ') {
+                break;
+            }
+            j += 1;
+        }
+        let next_is_word = chars.get(end).is_some_and(|c| c.is_alphanumeric());
+        if (7..=15).contains(&digits) && !next_is_word {
+            let n: String = chars[i..end].iter().collect();
+            return Some(n.trim().to_string());
+        }
+        i = j.max(i + 1);
+    }
+    None
 }
 
 /// The short name the button shows.
@@ -85,7 +183,9 @@ pub fn due_with_lead(events: &[CalendarEvent], now: f64, lead_s: f64) -> Vec<Rem
                 start: e.start,
                 end: e.end,
                 service: link.as_ref().map(|(s, _)| service_name(*s).to_string()),
+                place: link.is_none().then(|| place(e)),
                 link: link.map(|(_, l)| l),
+                event: e.clone(),
             }
         })
         .collect();
@@ -211,6 +311,51 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].title, "Kaffee");
         assert_eq!(r[0].service, None, "the button only records");
+    }
+
+    #[test]
+    fn without_a_link_the_row_says_what_the_event_offers() {
+        let mut phone = event("Rückruf", T, T + 1800.0, None);
+        phone.notes = Some("Ich rufe dich an: +49 171 2345678. Bis dann".into());
+        let mut room = event("Kaffee", T, T + 1800.0, None);
+        room.location = Some("Café am Markt, Hauptstr. 1".into());
+        room.notes = Some("Notfall: 0171 2345678".into());
+        let mut phone_in_location = event("Anruf", T, T + 1800.0, None);
+        phone_in_location.location = Some("Tel. (030) 123 45 67".into());
+        let nothing = event("Abstimmung", T, T + 1800.0, None);
+        let call = event("Weekly", T, T + 1800.0, Some("https://zoom.us/j/1"));
+        let r = due(&[phone, room, phone_in_location, nothing, call], T);
+        let by = |t: &str| r.iter().find(|x| x.title == t).unwrap().place.clone();
+        assert_eq!(by("Rückruf"), Some(Place::Phone("+49 171 2345678".into())));
+        assert_eq!(
+            by("Kaffee"),
+            Some(Place::InPerson("Café am Markt, Hauptstr. 1".into())),
+            "a place with a number in the notes stays a place"
+        );
+        assert_eq!(by("Anruf"), Some(Place::Phone("(030) 123 45 67".into())));
+        assert_eq!(by("Abstimmung"), Some(Place::Nothing));
+        assert_eq!(by("Weekly"), None, "a call link needs no place");
+    }
+
+    #[test]
+    fn phone_numbers_and_what_only_looks_like_one() {
+        for (text, want) in [
+            ("tel:+4930123456", Some("+4930123456")),
+            (
+                "<a href=\"tel:+1-555-010-9999\">ruf an</a>",
+                Some("+1-555-010-9999"),
+            ),
+            ("Handy 0171/2345678", Some("0171/2345678")),
+            ("(555) 010-9999", Some("(555) 010-9999")),
+            ("+44 20 7946 0958 ext", Some("+44 20 7946 0958")),
+            ("am 2026-12-15 um 10:00", None),
+            ("Meeting-ID 123 4567 8901", None),
+            ("PIN 0815", None),
+            ("Raum 0.12", None),
+            ("Version 0.2.158", None),
+        ] {
+            assert_eq!(phone_number(text).as_deref(), want, "{text}");
+        }
     }
 
     #[test]

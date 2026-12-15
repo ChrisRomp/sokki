@@ -1586,7 +1586,11 @@
       "joinScreen": "Deltag med skærm",
       "recordScreen": "Optag med skærm",
       "joinScreenLabel": "Deltag i {{service}} og optag lyd og skærm med Sokki",
-      "recordScreenLabel": "Optag lyd og skærm med Sokki"
+      "recordScreenLabel": "Optag lyd og skærm med Sokki",
+      "phone": "Telefonopkald",
+      "inPerson": "Fysisk",
+      "noLink": "Intet link",
+      "left": "{{left}} min tilbage"
     },
     "folder": {
       "all": "Alle",

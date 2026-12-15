@@ -111,11 +111,16 @@ kept outside the repo; the pages are plain static HTML.
 o11 spend: 5 Google searches via Serper ($0.005); page fetches via keenable
 (free). Run 8d27d183-0b66-4165-9386-c3160f815f47.
 
-### Still to do after merge
+### After the release (14 Dec 2026, pages live)
 
-- Search Console: check that sokki.org is included in generative AI features.
-- Bing Webmaster Tools: submit the sitemap, check the AI Performance report
-  after a few weeks (citations and grounding queries per page).
+- Search Console: "Generative KI-Funktionen der Google Suche" is
+  "Einschließen" (inherited from the domain property); nothing to change.
+  Indexing requested for /vs/ and all four pages (each "not on Google" before).
+  Sitemap resubmitted: 17 URLs found (was 12).
+- IndexNow (api.indexnow.org and bing.com, key file on sokki.org): 10 URLs
+  (/vs/ pages, /, /facts/, sitemap, llms.txt, llms-full.txt), both 200.
+- Still open: Bing Webmaster Tools AI Performance report (needs a Bing sign-in);
+  check Google's Generative AI performance report in a few weeks.
 
 ## Iteration 3: the table for people, the answers below (14 Dec 2026)
 

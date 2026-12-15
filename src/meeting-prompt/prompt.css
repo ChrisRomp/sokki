@@ -213,6 +213,34 @@
 .reminder-row.begun .reminder-time {
   color: #fbbf24;
 }
+/* Without a call link: the kind after the time ("09:30 · Telefonat"),
+   quieter than the time; the number or place after the title, both cut
+   with an ellipsis if they don't fit. */
+.reminder-place {
+  color: #d5d6d9;
+  font-weight: 400;
+}
+.reminder-sub {
+  display: flex;
+  min-width: 0;
+}
+.reminder-sub-title,
+.reminder-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The title wins; the number or place gets what is left. */
+.reminder-sub-title {
+  flex: 0 1 auto;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+.reminder-detail {
+  flex: 1 1 auto;
+  white-space: pre;
+}
 .reminder-title {
   overflow: hidden;
   color: #d5d6d9;

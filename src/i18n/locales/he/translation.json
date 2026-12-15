@@ -1586,7 +1586,11 @@
       "joinScreen": "הצטרפות עם המסך",
       "recordScreen": "הקלטה עם המסך",
       "joinScreenLabel": "הצטרפות ב-{{service}} והקלטת קול ומסך עם Sokki",
-      "recordScreenLabel": "הקלטת קול ומסך עם Sokki"
+      "recordScreenLabel": "הקלטת קול ומסך עם Sokki",
+      "phone": "שיחת טלפון",
+      "inPerson": "פנים אל פנים",
+      "noLink": "אין קישור",
+      "left": "נותרו {{left}} דק׳"
     },
     "folder": {
       "all": "הכול",

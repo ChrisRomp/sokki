@@ -1586,7 +1586,11 @@
       "joinScreen": "Deelnemen met scherm",
       "recordScreen": "Opnemen met scherm",
       "joinScreenLabel": "Deelnemen in {{service}} en geluid en scherm opnemen met Sokki",
-      "recordScreenLabel": "Geluid en scherm opnemen met Sokki"
+      "recordScreenLabel": "Geluid en scherm opnemen met Sokki",
+      "phone": "Telefoongesprek",
+      "inPerson": "Op locatie",
+      "noLink": "Geen link",
+      "left": "nog {{left}} min"
     },
     "folder": {
       "all": "Alle",

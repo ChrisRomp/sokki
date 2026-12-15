@@ -1586,7 +1586,11 @@
       "joinScreen": "帶螢幕加入",
       "recordScreen": "帶螢幕錄製",
       "joinScreenLabel": "在 {{service}} 中加入並用 Sokki 錄製聲音和螢幕",
-      "recordScreenLabel": "用 Sokki 錄製聲音和螢幕"
+      "recordScreenLabel": "用 Sokki 錄製聲音和螢幕",
+      "phone": "電話",
+      "inPerson": "實體",
+      "noLink": "無連結",
+      "left": "還剩 {{left}} 分鐘"
     },
     "folder": {
       "all": "全部",

@@ -148,6 +148,14 @@ Test app built from `meetings` with the fix (8579c6679). Same dictation.
 - Secure Keyboard Entry 0 before and after; oh-my-zsh update file restored
   byte for byte.
 
+## Run 8, 14–15 Dec (no result)
+
+Skipped: the screen was locked from 23:00 until the 03:00 limit, as in
+run 6. The Mac locks 5 min after the display sleeps (10 min idle), so by
+23:00 it was locked. Since then the test can start early (21:30) with
+`NOT_BEFORE=23:00`: from the first check on an unlocked screen it holds the
+display awake (`caffeinate -d`), checking every 2 min until 23:00.
+
 ## Results
 
 Run 5 (numbers only, made-up text). Run 7 confirmed the instant-paste

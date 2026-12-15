@@ -1586,7 +1586,11 @@
       "joinScreen": "Unirse con pantalla",
       "recordScreen": "Grabar con pantalla",
       "joinScreenLabel": "Unirse en {{service}} y grabar sonido y pantalla con Sokki",
-      "recordScreenLabel": "Grabar sonido y pantalla con Sokki"
+      "recordScreenLabel": "Grabar sonido y pantalla con Sokki",
+      "phone": "Llamada",
+      "inPerson": "En persona",
+      "noLink": "Sin enlace",
+      "left": "quedan {{left}} min"
     },
     "folder": {
       "all": "Todas",

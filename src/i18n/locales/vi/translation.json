@@ -1586,7 +1586,11 @@
       "joinScreen": "Tham gia kèm màn hình",
       "recordScreen": "Ghi kèm màn hình",
       "joinScreenLabel": "Tham gia {{service}} và ghi âm thanh cùng màn hình với Sokki",
-      "recordScreenLabel": "Ghi âm thanh và màn hình với Sokki"
+      "recordScreenLabel": "Ghi âm thanh và màn hình với Sokki",
+      "phone": "Cuộc gọi điện thoại",
+      "inPerson": "Trực tiếp",
+      "noLink": "Không có liên kết",
+      "left": "còn {{left}} phút"
     },
     "folder": {
       "all": "Tất cả",

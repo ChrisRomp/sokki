@@ -9,7 +9,7 @@ start)
   # Refuse to start unless the test mic is silent (nothing from the Mac).
   peak=$(bash ~/vm-share/safe-audio.sh check | sed -n 's/.*nothing playing: \([0-9]*\).*/\1/p')
   [ "$peak" = 0 ] || { echo "test mic is not silent ($peak); stopping"; exit 1; }
-  setsid chromium --user-data-dir=/tmp/sokki-chrome --no-first-run --test-type --use-fake-ui-for-media-stream \
+  setsid chromium --user-data-dir=/tmp/sokki-chrome ${SOKKI_CHROME_FLAGS:-} --no-first-run --test-type --use-fake-ui-for-media-stream \
     --autoplay-policy=no-user-gesture-required --allow-file-access-from-files \
     --app="file://$HOME/vm-share/fakemeet/index.html?delay=${2:-20000}" >/dev/null 2>&1 &
   echo "browser call opened";;

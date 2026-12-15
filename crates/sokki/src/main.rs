@@ -44,9 +44,9 @@ use anyhow::{bail, Context, Result};
 use api::{MeetingState, Request};
 use sokki_api as api;
 
+// No `\` after the opening quote: it would eat the first line's indent.
 #[cfg(target_os = "linux")]
-const PLATFORM_HELP: &str = "\
-  sokki transcribe FILE [--json]             Any audio or video file to text
+const PLATFORM_HELP: &str = "  sokki transcribe FILE [--json]             Any audio or video file to text
   sokki ask [--think] [PROMPT]               Ask the local language model (stdin is appended)
   sokki models install                       Download the speech models
   sokki models list                          The model files (path under ~/.local/share/sokki/models, bytes)
@@ -57,8 +57,7 @@ const PLATFORM_HELP: &str = "\
 ";
 
 #[cfg(app_host)]
-const PLATFORM_HELP: &str = "\
-  sokki transcribe FILE [--json]             Any audio or video file to text (waits while a meeting runs)
+const PLATFORM_HELP: &str = "  sokki transcribe FILE [--json]             Any audio or video file to text (waits while a meeting runs)
   sokki ask [--think] [PROMPT]               Ask the local language model (stdin is appended)
   sokki config [KEY [VALUE]]                 List, show or change a setting (CONFIG.md)
 ";
@@ -631,4 +630,23 @@ fn doctor() -> Result<()> {
     }
     let _ = ok;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command in `sokki help` starts two spaces in, so the list lines up.
+    #[test]
+    fn help_commands_line_up() {
+        let help = format!("{HELP}{PLATFORM_HELP}");
+        for line in help.lines() {
+            if line.trim_start().starts_with("sokki ") {
+                assert!(
+                    line.starts_with("  sokki "),
+                    "help line not indented by two spaces: {line:?}"
+                );
+            }
+        }
+    }
 }

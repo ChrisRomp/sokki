@@ -1586,7 +1586,11 @@
       "joinScreen": "Mit Bildschirm beitreten",
       "recordScreen": "Mit Bildschirm aufnehmen",
       "joinScreenLabel": "In {{service}} beitreten und Ton und Bildschirm mit Sokki aufnehmen",
-      "recordScreenLabel": "Ton und Bildschirm mit Sokki aufnehmen"
+      "recordScreenLabel": "Ton und Bildschirm mit Sokki aufnehmen",
+      "phone": "Telefonat",
+      "inPerson": "Vor Ort",
+      "noLink": "Kein Link",
+      "left": "noch {{left}} Min."
     },
     "folder": {
       "all": "Alle",

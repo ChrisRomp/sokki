@@ -424,16 +424,42 @@ pub fn calendar_event(
     }
     let event = super::mail::find_event(r)?;
     if dir.is_dir() {
-        let tmp = dir.join(format!("{EVENT_FILE}.tmp"));
-        let saved = serde_json::to_string_pretty(&event)
-            .map_err(anyhow::Error::from)
-            .and_then(|text| Ok(std::fs::write(&tmp, text)?))
-            .and_then(|_| Ok(std::fs::rename(&tmp, &path)?));
-        if let Err(e) = saved {
-            log::warn!("Meeting {}: keeping its calendar event failed: {e:#}", r.id);
-        }
+        write_event(&path, &event, &r.id);
     }
     Some(event)
+}
+
+/// Keeps `event` as meeting `id`'s calendar event: a recording started from
+/// that event's reminder belongs to it whatever the times say
+/// (`reminder.rs`). Returns how many guests besides the user it has.
+pub fn keep_event(
+    store: &MeetingStore,
+    id: &str,
+    event: &meeting_mail::calendar::CalendarEvent,
+) -> usize {
+    let dir = store.audio_dir(id);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("Meeting {id}: keeping its calendar event failed: {e}");
+        return 0;
+    }
+    write_event(&dir.join(EVENT_FILE), event, id);
+    event
+        .organizer
+        .iter()
+        .chain(event.attendees.iter())
+        .filter(|a| !a.is_me)
+        .count()
+}
+
+fn write_event(path: &Path, event: &meeting_mail::calendar::CalendarEvent, id: &str) {
+    let tmp = path.with_extension("json.tmp");
+    let saved = serde_json::to_string_pretty(event)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| Ok(std::fs::write(&tmp, text)?))
+        .and_then(|_| Ok(std::fs::rename(&tmp, path)?));
+    if let Err(e) = saved {
+        log::warn!("Meeting {id}: keeping its calendar event failed: {e:#}");
+    }
 }
 
 /// Who was invited to the meeting: `invitees.json`, else its calendar

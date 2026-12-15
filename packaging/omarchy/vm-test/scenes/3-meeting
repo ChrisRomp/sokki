@@ -1,0 +1,43 @@
+#!/bin/bash
+# Scene 3: a browser call: Sokki asks, records both sides, stops by itself,
+# writes the note; name the new speaker; open the note.
+# Needs vm-share/demo/mic.wav and vm-share/fakemeet/system.wav (README, "Once").
+D=$(dirname "$0"); V=$D/v
+VMT=$(cd "$D/.." && pwd)
+vm() { "$VMT/vm" "$@" 2>&1 | grep -v cpuid; }
+k() { $V keys "$@"; }
+$V prep
+$V rec 03-meeting
+sleep 2
+$V mark call
+# Chromium needs --disable-gpu under software rendering, or its window stays white.
+vm 'SOKKI_CHROME_FLAGS=--disable-gpu bash ~/vm-share/browsercall.sh start 15000 >/dev/null; date +%s.%N > /tmp/t0
+  for i in $(seq 60); do sokki status 2>/dev/null | grep -q asking && break; sleep 0.5; done'
+$V mark asked
+sleep 4
+k super-ctrl-m; sleep 1.3; k ret
+$V mark recording
+vm 't0=$(cat /tmp/t0); sleep $(awk -v t="$t0" -v n="$(date +%s.%N)" "BEGIN{d=t+16.5-n; print (d>0?d:0)}")
+  pw-play --target sokki_test_micfeed ~/vm-share/demo/mic.wav'
+sleep 2.5
+vm 'bash ~/vm-share/browsercall.sh hangup >/dev/null'
+$V mark hangup
+vm 'for i in $(seq 900); do sokki notes --json 2>/dev/null | grep -q "\"status\":\"done\"" && break; sleep 0.5; done'
+$V mark note
+sleep 5
+k super-ctrl-m; sleep 2
+$V mark naming
+# The first arrow key only wakes the panel's cursor.
+k down; sleep 0.7; k down; sleep 0.7; k ret; sleep 0.8
+for ch in R e e d; do $V type "$ch"; sleep 0.2; done
+sleep 1; k ret
+$V mark named
+sleep 2.5
+k ret
+$V mark opened
+sleep 3.5
+k ctrl-minus; sleep 0.3; k ctrl-minus; sleep 0.3; k ctrl-minus; sleep 1.2
+k ctrl-end; sleep 8
+$V mark end-note
+k ctrl-0; sleep 0.3; k super-w; sleep 2
+$V stop

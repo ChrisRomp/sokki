@@ -1586,7 +1586,11 @@
       "joinScreen": "Připojit se s obrazovkou",
       "recordScreen": "Nahrávat s obrazovkou",
       "joinScreenLabel": "Připojit se v {{service}} a nahrávat zvuk i obrazovku se Sokki",
-      "recordScreenLabel": "Nahrávat zvuk i obrazovku se Sokki"
+      "recordScreenLabel": "Nahrávat zvuk i obrazovku se Sokki",
+      "phone": "Telefonát",
+      "inPerson": "Osobně",
+      "noLink": "Bez odkazu",
+      "left": "ještě {{left}} min"
     },
     "folder": {
       "all": "Vše",

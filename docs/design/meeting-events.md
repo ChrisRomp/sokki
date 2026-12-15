@@ -109,11 +109,35 @@ While a question is top right, ⌥M (the meeting key as set) answers it
 instead of starting or stopping a meeting by itself
 (`actions.rs` `MeetingAction`): "Call in Zoom" → record, a calendar
 reminder → its first row's button (join or record; during a recording it
-ends that one first), "Call beendet" →
+ends that one first; the key runs exactly the click's path, so "Meet ⌥M"
+opens Meet in front and records, tested in `scripts/test-meeting-reminder.sh
+key_join`), "Call beendet" →
 "Beenden" (what the key does during a recording anyway). Only the button
 the key presses shows the chip: the first reminder row, the call's
 "Aufnehmen", none on "Call beendet" (its key goes to the secondary
 "Beenden", and rule 2 of `shortcuts.md` keeps chips off secondary buttons).
+
+## A reminder without a call link (built as A on 15.12.2026; Robin's pick open)
+
+Robin 15.12.2026, after ⌥M on a reminder only recorded: "it wasn't clear to
+me that it's gonna be via phone". The row was right (the event had no link,
+so its button records), but it didn't say so. Since then a row without a
+call link says what the event offers, in the place the call's time span
+would take, and keeps the button "Aufnehmen ⌥M":
+
+- a phone number (a `tel:` link, or a number in the location, link or
+  notes): "10:00 · Telefonat", the title followed by "· +49 171 2345678";
+- a location that isn't a link: "10:00 · Vor Ort", the title followed by
+  "· Café am Markt";
+- nothing: "10:00 · Kein Link".
+
+The title wins the width; the number or place gets what's left and ends in
+"…". Once begun: "noch 25 Min. · Telefonat". Same 460 px row, same button,
+same key; the kind is in light grey, not a colour, so the row doesn't read
+as a warning. Four versions on the canvas page "Offen · Erinnerung ohne
+Call-Link" (A this one, B a wider row, C a button "Anrufen", D a hint strip
+under the row), A recommended and built; once Robin picks, this section
+says which (`docs/research/reminder-without-link-2026-12.md`).
 
 ## Timing (decided; D3)
 

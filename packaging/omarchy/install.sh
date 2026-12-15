@@ -135,7 +135,11 @@ if [[ " $* " != *" --no-llm "* ]] && ! command -v ollama >/dev/null; then
   install_ollama
 fi
 
-say "Downloading the speech models and the summary model…"
+if command -v ollama >/dev/null; then
+  say "Downloading the speech models and the summary model…"
+else
+  say "Downloading the speech models…"
+fi
 sokki models install
 
 sokki doctor || true

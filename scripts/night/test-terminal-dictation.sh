@@ -28,6 +28,8 @@
 #   scripts/night/test-terminal-dictation.sh            # all targets, now
 #   ONLY="terminal iterm" scripts/night/test-terminal-dictation.sh
 #   NOT_BEFORE=23:00 WAIT_UNTIL=03:00 scripts/night/test-terminal-dictation.sh
+# Started early (say 21:30) with NOT_BEFORE, it keeps the unlocked screen
+# awake until the run, so the Mac doesn't lock itself in between.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 ID=org.sokki.test.speakers
@@ -78,12 +80,21 @@ guard_fail() {
 if [ -n "${WAIT_UNTIL:-}" ]; then
   while why=$(guard_fail); do
     # In this shell, not in guard_fail's subshell: awake_pid must persist.
-    case $why in "screen locked"|before*) ;; *) keep_awake;; esac
+    # Before NOT_BEFORE too, as soon as the screen is unlocked: runs 6 and 8
+    # (12. and 14.12.) found it locked all night, because the display slept
+    # and locked before the test started. Start the script an hour early
+    # with NOT_BEFORE and it holds the screen from then on.
+    case $why in
+      "screen locked") ;;
+      before*) [ "$("$locked_bin")" = 1 ] || keep_awake;;
+      *) keep_awake;;
+    esac
     if [ "$(date +%H%M)" -ge "${WAIT_UNTIL/:/}" ] && [ "$(date +%H)" -lt 12 ]; then
       echo "SKIP: $why at $(date +%H:%M)"; exit 3
     fi
     echo "$(date +%H:%M) waiting: $why"
-    sleep 600
+    # Before NOT_BEFORE every 2 min: the display sleeps after 10 min idle.
+    case $why in before*) sleep 120;; *) sleep 600;; esac
   done
 elif why=$(guard_fail) && [ -z "${FORCE:-}" ]; then
   echo "SKIP: $why (FORCE=1 to run anyway)"; exit 3
