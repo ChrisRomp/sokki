@@ -143,3 +143,9 @@ Sources: https://support.google.com/cloud/answer/15549945 (production vs. testin
 - Second video (8:06, one take, unlisted): https://youtu.be/KWIezd1MVyw. Recorded with `backstage` (private repo github.com/feynnon/backstage): a hidden virtual display, the test app "Sokki Test Gcal" and a separate Chrome profile on it, clicks through Accessibility and the DevTools protocol with a drawn pointer; the person at the Mac kept working. Only blur: the test account's other calendar entries in the first 16 s. Shows: the event "Weekly sync" (Meet link, one guest, agenda), Connect, account chooser, unverified screen, consent with "See access details" opened, connected row ("today and tomorrow: 6"), the reminder 3 min before with title and time, Join starts the recording, Disconnect.
 - The Data Access page does not save a new video link while the review is open (Save looks fine, a reload shows the old link). The Verification center says to reply to the mail thread; the reply with the new link, test steps and the policy link went out 2026-12-11 from the project owner account.
 - Found while recording (not fixed): Join on the reminder 3 min before the event's start recorded "Google Meet, 12:10", not "Weekly sync", and offered no guest names as speakers. The video therefore doesn't show the guests-as-speakers use. Worth a look: the event is probably only matched once it has started.
+
+## Approved (2026-12-15)
+
+- Google's Third Party Data Safety Team approved the OAuth verification for `calendar.events.owned.readonly` (project sokki-515722) on 2026-12-15, six days after the 9.12. submission.
+- `CALENDAR_VERIFIED` is now `true` (`src-tauri/src/meeting/gcal_account.rs`): Google Calendar shows in setup and Settings › Meetings › Calendar for everyone, without the unverified-app screen. `meetings.gmail_testing` no longer gates anything.
+- A new scope or a change to the consent screen needs a new review (Google's approval mail).

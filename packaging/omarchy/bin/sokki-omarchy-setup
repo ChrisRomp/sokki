@@ -272,7 +272,9 @@ install_update_hook() {
 # --------------------------------------------------------------- dictation
 
 use_for_dictation() {
-  omarchy-dictation-use sokki
+  # Switching stops the previous engine, which may print its status
+  # (Superwhisper: a long JSON line); errors still show.
+  omarchy-dictation-use sokki >/dev/null
   say "Sokki is the dictation engine: hold Right Alt to dictate, or toggle with Alt + Space"
 }
 

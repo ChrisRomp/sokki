@@ -16,6 +16,8 @@ bad() { echo "  FAIL  $*"; fails=$((fails + 1)); }
 
 # Setup refuses root, so as a normal user.
 if (( EUID == 0 )); then
+  # Docker blocks Landlock, so pacman's download sandbox can't start.
+  grep -q '^DisableSandbox' /etc/pacman.conf || sed -i 's/^\[options\]$/[options]\nDisableSandbox/' /etc/pacman.conf
   command -v jq >/dev/null || pacman -Sy --noconfirm --needed jq >/dev/null
   id tester &>/dev/null || useradd -m tester
   exec runuser -u tester -- bash "$0" "$@"
@@ -94,6 +96,39 @@ bash "$SETUP" --remove >/dev/null
 [[ $(rows) == "install.ai.desktop.other trigger.mine " ]] && ok "only the user's rows left" || bad "rows after remove: $(rows)"
 [[ ! -e $hook ]] && ok "hook gone" || bad "hook still there"
 ! grep -q 'sokki' "$bindings" && ok "keys gone" || bad "keys still there"
+
+step "6. --dictation keeps the previous engine's output out of setup's"
+# Superwhisper's stop prints a long JSON line (VM, 15 Dec 2026).
+printf '#!/bin/bash\necho "omarchy-dictation-use $*" >>"%s/calls"\necho "{\\"state\\":\\"stopped\\"}"\n' "$stubs" >"$stubs/omarchy-dictation-use"
+out=$(bash "$SETUP" --dictation)
+grep -q 'omarchy-dictation-use sokki' "$stubs/calls" && ok "made Sokki the dictation engine" || bad "omarchy-dictation-use not called"
+[[ $out != *'{'* ]] && ok "no JSON in setup's output" || bad "setup printed: $out"
+
+step "7. The dictation installer's notification has its title"
+# Omarchy's omarchy-notification-send takes a value after -g (a glyph); a
+# missing glyph made -g swallow the title (VM, 15 Dec 2026). The stand-in
+# parses the flags the same way and records title and body.
+printf '#!/bin/bash\nexit 1\n' >"$stubs/omarchy-cmd-missing"
+printf '#!/bin/bash\necho "$1"\n' >"$stubs/omarchy-i18n"
+printf '#!/bin/bash\ntrue\n' >"$stubs/sokki-omarchy-setup"
+cat >"$stubs/omarchy-notification-send" <<STUB
+#!/bin/bash
+pos=()
+while (( \$# )); do
+  case \$1 in
+    -g|--glyph) echo "glyph=\$2" >>"$stubs/notify"; shift 2 ;;
+    --app-name|-t|-u) shift 2 ;;
+    *) pos+=("\$1"); shift ;;
+  esac
+done
+printf 'title=%s\nbody=%s\n' "\${pos[0]}" "\${pos[1]}" >>"$stubs/notify"
+STUB
+chmod +x "$stubs"/*
+bash "$SRC/packaging/omarchy/bin/omarchy-install-dictation-sokki" >/dev/null
+grep -qx 'title=Sokki Dictation Ready' "$stubs/notify" && ok "title: Sokki Dictation Ready" || bad "notification: $(tr '\n' ' ' <"$stubs/notify")"
+grep -qx 'body=dictation.hint' "$stubs/notify" && ok "body: the hint" || bad "body: $(grep body= "$stubs/notify")"
+[[ $(grep glyph= "$stubs/notify") != "glyph=" && $(grep glyph= "$stubs/notify") != "glyph=Sokki Dictation Ready" ]] &&
+  ok "a glyph after -g" || bad "glyph: $(grep glyph= "$stubs/notify")"
 
 printf '\n%s\n' "$( ((fails)) && echo "$fails FAILED" || echo "all passed")"
 exit $((fails > 0))

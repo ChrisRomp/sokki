@@ -6,6 +6,7 @@ These are the measurements behind Sokki's choices of language model, prompt, liv
 
 | File | What it covers |
 |---|---|
+| `skydive-2026-12.md` | OpenAI's Skydive (15 Dec 2026): its UX step by step from the launch videos (pill, on-screen answers, hold before send, Esc-Esc, user input wins), speed (276/178 ms vs 4.7 s), what Sokki has and lacks, local vision models at 3–4 s per click, four directions. |
 | `plugins-vs-workflows-naming-2026-12.md` | Skills, plugins or workflows (7–9 Dec 2026), and the News plugin on real data: prompts v1–v8, business weeks, news summary formats (format G on Sonnet 7.95/10 vs. 3.5–4.3 before), Obsidian plugin downloads, meeting-tool recipes. **Decided 9 Dec: no plugins**; Workflows, CLI and MCP extend Sokki. |
 | `skills-2026-12.md` | What a skill would be: free HTML page like the coach, public by default, network and data apart (3 Dec 2026). Dropped 9 Dec. |
 | `skill-use-cases-2026-12.md` | Skills flow and a second default next to News (6 Dec 2026). Dropped 9 Dec. |

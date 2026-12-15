@@ -96,11 +96,11 @@ pub fn accounts(app: &AppHandle) -> Vec<String> {
 }
 
 /// Whether Google has reviewed the calendar scope (`gcal::SCOPES`). The
-/// review approved on 2026-12-01 covered `gmail.send` only; the calendar
-/// scope isn't on the consent screen's data access yet
-/// (docs/research/google-calendar-2026-11.md). Until it is reviewed, others
-/// would see "Google hasn't verified this app".
-pub const CALENDAR_VERIFIED: bool = false;
+/// review of 2026-12-01 covered `gmail.send` only; Google approved
+/// `calendar.events.owned.readonly` on 2026-12-15
+/// (docs/research/google-calendar-2026-11.md), so everyone gets Google
+/// Calendar without "Google hasn't verified this app".
+pub const CALENDAR_VERIFIED: bool = true;
 
 /// Whether to offer Google Calendar: this build has the client, and Google
 /// has reviewed the calendar scope or this Mac is a test user's.

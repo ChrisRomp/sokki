@@ -361,7 +361,8 @@ Language model:
   or the Mac's calendar. Connected, it names the account and the next
   meeting; after a failed Google sign-in the Mac calendar becomes the main
   button. "Later" skips; both are under Settings › Meetings › Calendar too.
-  Before Google's review only the Mac calendar shows.
+  Google approved the calendar scope on 2026-12-15; before that only the
+  Mac calendar showed (except for test users).
 - **Sample meeting** (`meeting/sample.rs`, `meetings/SampleMeeting.tsx`):
   on an empty Meetings page, a two-minute call between three invented
   people (`resources/sample-meeting/call.flac`, from

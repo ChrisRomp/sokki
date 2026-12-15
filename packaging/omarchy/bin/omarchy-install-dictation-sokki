@@ -25,4 +25,6 @@ sokki models install
 # English title stands in.
 title=$(omarchy-i18n dictation.sokkiReady)
 [[ $title != "dictation.sokkiReady" ]] || title="Sokki Dictation Ready"
-omarchy-notification-send --app-name Sokki -g  "$title" "$(omarchy-i18n dictation.hint)" -t 10000
+# -g takes a glyph (the microphone, as Omarchy's own installers use); without
+# it, -g swallowed the title and the hint showed as the headline.
+omarchy-notification-send --app-name Sokki -g $'\xee\xb0\x92' "$title" "$(omarchy-i18n dictation.hint)" -t 10000

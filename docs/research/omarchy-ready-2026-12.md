@@ -216,8 +216,8 @@ from Omarchy's own package repo, x86_64 and aarch64). What a user sees:
 Other parts of the package: a user service, an fcitx5 addon, a CLI
 (`superwhisper record|cancel|status|settings|history list|doctor`) and an
 agent skill it links into `~/.claude/skills`. Its recording animation at the
-screen edge ("Edge glow") didn't show in the VM, probably because of
-software rendering. A 2.5 s test recording on the silent test microphone was
+screen edge ("Edge glow") didn't show in this first look; it did in the
+afternoon (next section). A 2.5 s test recording on the silent test microphone was
 cancelled: nothing sent, its history stayed empty.
 
 What Sokki doesn't tell a new user on Omarchy:
@@ -231,9 +231,8 @@ What Sokki doesn't tell a new user on Omarchy:
   near the top, "add-person (macOS)" on Linux, and the `sokki transcribe`
   line two spaces short (fixed 15 Dec, test `help_commands_line_up`).
 
-Four designs (canvas "Sokki auf Omarchy",
-https://claude.ai/artifact/ESGCQEduyBohUm5wzdtnHJ#page-offen-omarchy-hilfe),
-open, Robin picks:
+Four designs (canvas "Sokki auf Omarchy"), dropped the same day: Robin chose
+to copy Superwhisper step by step instead (next section). What they were:
 
 - A, recommended: the panel explains itself. Until the first note it shows
   three steps (meetings, dictation with its keys, notes folder); the footer
@@ -251,6 +250,63 @@ open, Robin picks:
 
 B and D can be added to A later.
 
+## Superwhisper photographed: Proven, Better, New (15 Dec 2026)
+
+Task (Robin): "Können wir für Sokki auf Linux so viel wie möglich von
+superwhispr kopieren? Zeig mir mal in claude design alles von superwhispr,
+fotographiers ab von der real usage. Wir gehen nach "proven, better, new"
+vor, wie von Marc pincus vorgeschlagen."
+
+The method (12): Proven is copying what already works (legally); Better is
+something nearly every user would call better (Zynga's example: free, no
+download); New is untested, most of it fails, so try many small ideas
+apart. Enough Proven first, then Better, then New.
+
+Real usage in the test VM (Omarchy 4.6.1, Superwhisper 1.4.1 on its
+defaults, cloud backend), made-up TTS dictations played into the test
+microphone, screenshots with grim and a screen video. 17 photos on the
+canvas "Sokki auf Omarchy", page offen-superwhisper
+(https://claude.ai/artifact/ESGCQEduyBohUm5wzdtnHJ#page-offen-superwhisper).
+What a user meets:
+
+- Setup: Omarchy menu Setup › Defaults › Dictation lists the engines; picking
+  Superwhisper shows "Superwhisper Dictation Ready" ("Hold Right Alt to
+  dictate, or toggle with Alt + Space.") and opens its settings window.
+- Dictating: a blue "Edge glow" at the bottom edge while it listens (or a
+  pill, or nothing); Escape cancels quietly. The text is pasted through the
+  clipboard 1.0–1.2 s after stop. Its log for an 11.4 s dictation: 989 ms
+  from release to text; recognition 998 ms and cleanup 161 ms. It heard
+  "then sends" for the TTS voice's "Ben sends".
+- Bar: a △ tray icon, hidden behind the bar's "‹" expander. Its panel: on/off,
+  CLOUD, language, tone (5 levels), microphone, the last dictation, View
+  history, Settings.
+- Settings window, keyboard-driven, theme colours, four tabs: Configuration,
+  Vocabulary (prefilled: Omarchy, pacman, Superwhisper, Wayland,
+  WirePlumber; "Add word" with "Sounds like"), History, Usage (heatmap, time
+  saved, busiest hour, 10,000 free words, "Purchase Pro"). A "?" menu: report
+  issue, licence, docs, changelog, roadmap, Discord, updates, version.
+- Terminal: `superwhisper doctor` (35 checks, "Preflight passed"),
+  `settings --tui`, `status --bar`, `history`, `vocab`, `transcribe`.
+
+The plan on the canvas (board SW-00-Plan), open until Robin approves:
+
+- Proven, in this order: (1) paste instead of typing, Escape cancels;
+  (2) Edge glow or pill while listening; (3) a tray icon with a panel;
+  (4) a settings window with tabs that opens after setup; (5) a dictation
+  history and usage; (6) a "?" menu, a settings TUI, `status --bar`. Sokki
+  already has the menu row, the installer, the ready notification, `doctor`
+  and a CLI.
+- Better: free without a word limit; local, no account. Only if dictation is
+  as fast and punctuates as well: Superwhisper 1.0–1.2 s, Sokki 10.6 s on
+  14 Dec (different recordings, OM26; punctuation OM11). Measure both on the
+  same recording first.
+- New: meetings in their own tab, Markdown notes, `sokki ask` and MCP.
+
+Found while switching the VM back to Sokki and fixed: OM24 (Superwhisper's
+JSON in Sokki's setup output) and OM25 (Sokki's ready notification without
+its title). After the run the VM's dictation engine is Sokki again;
+Superwhisper's history holds the two made-up dictations.
+
 ## Sources
 
 1. Omarchy releases: https://github.com/basecamp/omarchy/releases
@@ -264,3 +320,5 @@ B and D can be added to A later.
 9. `superwhisper-bin` (PKGBUILD, README, setup-user): https://github.com/omacom/omarchy-pkgs/tree/HEAD/pkgbuilds/superwhisper-bin
 10. Superwhisper for Linux releases: https://github.com/superultrainc/superwhisper-linux-releases
 11. Superwhisper for Linux: https://superwhisper.com/linux
+12. Mark Pincus, "I Built a $12 Billion Company by Figuring Out How to Come Up With Hit Products", Entrepreneur: https://www.entrepreneur.com/building-a-business/launch-your-business/i-built-a-12-billion-company-by-figuring-out-how-to-come-up-with-hit-products-heres-my-simple-formula (Masters of Scale's own page, https://mastersofscale.com/how-to-build-breakout-products/, refused the fetch)
+13. `omarchy-notification-send` (`-g <glyph>` takes a value), v4.6.1: https://github.com/basecamp/omarchy/blob/v4.6.1/bin/omarchy-notification-send
