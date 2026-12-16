@@ -429,18 +429,19 @@ fn take_preloaded() -> Option<Server> {
 pub const CLOUD_PROVIDERS: [&str; 3] = ["anthropic", "openai", "openrouter"];
 
 /// Provider ids of the coding CLIs Sokki can use as its language model: the
-/// person's own `claude` or `codex`, signed in to their subscription
-/// (`meeting_core::cli_llm`). The transcript goes to Anthropic or OpenAI.
-/// `opencode_cli` (the person's `opencode`, with whatever provider they
-/// signed in to there) has no row in the settings yet; set it with
-/// `sokki config`.
-pub const CLI_PROVIDERS: [&str; 3] = ["claude_cli", "codex_cli", "opencode_cli"];
+/// person's own `claude`, `codex` or `copilot`, signed in to their
+/// subscription (`meeting_core::cli_llm`). The transcript goes to Anthropic,
+/// OpenAI or GitHub. `opencode_cli` (the person's `opencode`, with whatever
+/// provider they signed in to there) has no row in the settings yet; set it
+/// with `sokki config`.
+pub const CLI_PROVIDERS: [&str; 4] = ["claude_cli", "codex_cli", "copilot_cli", "opencode_cli"];
 
 /// The CLI behind a provider id, if it is one.
 pub fn cli_kind(provider: &str) -> Option<CliKind> {
     match provider.trim() {
         "claude_cli" => Some(CliKind::Claude),
         "codex_cli" => Some(CliKind::Codex),
+        "copilot_cli" => Some(CliKind::Copilot),
         "opencode_cli" => Some(CliKind::OpenCode),
         _ => None,
     }
@@ -451,6 +452,7 @@ pub fn cli_provider(kind: CliKind) -> &'static str {
     match kind {
         CliKind::Claude => "claude_cli",
         CliKind::Codex => "codex_cli",
+        CliKind::Copilot => "copilot_cli",
         CliKind::OpenCode => "opencode_cli",
     }
 }
@@ -496,6 +498,8 @@ pub fn default_cli_model(kind: CliKind) -> &'static str {
         // Empty: Codex's own default (Sokki ignores the person's
         // config.toml, so this is Codex's built-in choice).
         CliKind::Codex => "",
+        // Empty: Copilot Fusion (Auto) — GitHub Copilot selects the best model.
+        CliKind::Copilot => "",
         // Empty: the model in the person's own OpenCode config.
         CliKind::OpenCode => "",
     }
@@ -540,6 +544,9 @@ pub fn forget_found(kind: CliKind) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&kind);
+    if kind == CliKind::Copilot {
+        forget_copilot_models();
+    }
 }
 
 fn search_cli(kind: CliKind) -> Option<PathBuf> {
@@ -642,7 +649,7 @@ fn app_bundled_cli(kind: CliKind, home: &std::path::Path) -> Option<PathBuf> {
         .into_iter()
         .map(PathBuf::from)
         .find(|p| is_executable(p)),
-        CliKind::OpenCode => None,
+        CliKind::Copilot | CliKind::OpenCode => None,
     }
 }
 
@@ -661,7 +668,7 @@ fn is_executable(p: &std::path::Path) -> bool {
 /// A CLI found on this computer, for the hint and the settings screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundCli {
-    /// "claude_cli" or "codex_cli".
+    /// "claude_cli", "codex_cli" or "copilot_cli".
     pub provider: String,
     pub path: String,
     /// Signed in, asked without spending tokens; `None`: couldn't ask.
@@ -674,7 +681,7 @@ pub fn find_clis_in_background() {
     std::thread::spawn(|| {
         let found = found_clis();
         if found.is_empty() {
-            log::info!("No Claude Code or Codex CLI found");
+            log::info!("No Claude Code, Codex or GitHub Copilot CLI found");
         }
         for c in found {
             log::info!(
@@ -694,7 +701,7 @@ pub fn find_clis_in_background() {
 /// The CLIs installed here, each with its login state. Takes about a
 /// second per CLI (it asks the CLI); call it off the main thread.
 pub fn found_clis() -> Vec<FoundCli> {
-    [CliKind::Claude, CliKind::Codex]
+    [CliKind::Claude, CliKind::Codex, CliKind::Copilot]
         .into_iter()
         .filter_map(|k| {
             let path = find_cli(k, "")?;
@@ -705,6 +712,55 @@ pub fn found_clis() -> Vec<FoundCli> {
             })
         })
         .collect()
+}
+
+/// Cached Copilot model catalog (5-minute TTL, keyed by binary path) so
+/// Settings re-renders do not spawn `copilot --server` repeatedly.
+struct CopilotModelsCache {
+    binary: PathBuf,
+    fetched_at: std::time::Instant,
+    models: Vec<meeting_core::cli_llm::CopilotModel>,
+}
+
+const COPILOT_MODELS_TTL: Duration = Duration::from_secs(300);
+
+static COPILOT_MODELS: std::sync::LazyLock<std::sync::Mutex<Option<CopilotModelsCache>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Clears the cached GitHub Copilot model list (e.g. after sign-in or CLI install).
+pub fn forget_copilot_models() {
+    *COPILOT_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Lists available GitHub Copilot models from the local `copilot` CLI via
+/// JSON-RPC without spending tokens. Results are cached for 5 minutes per
+/// binary path unless `force` is true.
+pub fn copilot_models(
+    s: &LlmSettings,
+    force: bool,
+) -> Result<Vec<meeting_core::cli_llm::CopilotModel>> {
+    let explicit = if s.provider.trim() == "copilot_cli" {
+        s.cli_path.as_str()
+    } else {
+        ""
+    };
+    let path = find_cli(CliKind::Copilot, explicit)
+        .ok_or_else(|| anyhow::anyhow!("GitHub Copilot CLI not found"))?;
+    if !force {
+        let guard = COPILOT_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.as_ref() {
+            if entry.binary == path && entry.fetched_at.elapsed() < COPILOT_MODELS_TTL {
+                return Ok(entry.models.clone());
+            }
+        }
+    }
+    let models = meeting_core::cli_llm::copilot_models(&path)?;
+    *COPILOT_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(CopilotModelsCache {
+        binary: path,
+        fetched_at: std::time::Instant::now(),
+        models: models.clone(),
+    });
+    Ok(models)
 }
 
 // ------------------------------------------------------- Claude Code logins
@@ -2375,5 +2431,27 @@ mod tests {
         assert!(found.to_string_lossy().contains("/2.1.10/"), "{found:?}");
         assert!(app_bundled_cli(CliKind::Claude, &home.join("nothing")).is_none());
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn copilot_cli_provider_configuration_and_missing_binary() {
+        assert!(CLI_PROVIDERS.contains(&"copilot_cli"));
+        assert_eq!(cli_kind("copilot_cli"), Some(CliKind::Copilot));
+        assert_eq!(cli_provider(CliKind::Copilot), "copilot_cli");
+        assert_eq!(default_cli_model(CliKind::Copilot), "");
+        assert!(leaves_device("copilot_cli"));
+
+        let s = LlmSettings {
+            provider: "copilot_cli".into(),
+            cli_path: "/nonexistent/copilot".into(),
+            ..Default::default()
+        };
+        let cfg = config(&s, "Ich");
+        assert_eq!(cfg.backend, Backend::Cli(CliKind::Copilot));
+        assert_eq!(cfg.model, "");
+        assert!(!cfg.speaker_turns);
+        assert_eq!(model_key(&s), "copilot_cli|");
+        assert_eq!(check(&s, "Ich", false).state, "no_cli");
+        assert!(copilot_models(&s, true).is_err());
     }
 }

@@ -1017,6 +1017,7 @@ fn provider_name(p: &str) -> &'static str {
         "openrouter" => "OpenRouter, with the person's own key",
         "claude_cli" => concat!("Claude Code, signed in on ", this_computer!()),
         "codex_cli" => concat!("Codex, signed in on ", this_computer!()),
+        "copilot_cli" => concat!("GitHub Copilot, signed in on ", this_computer!()),
         "opencode_cli" => concat!("OpenCode, signed in on ", this_computer!()),
         _ => "an unknown provider",
     }
@@ -1037,6 +1038,7 @@ fn provider_receiver(p: &str, base_url: &str) -> Option<String> {
         "openrouter" => Some("OpenRouter and the model's provider (your API key)".into()),
         "claude_cli" => Some("Anthropic, under the account Claude Code is signed in to".into()),
         "codex_cli" => Some("OpenAI, under the account Codex is signed in to".into()),
+        "copilot_cli" => Some("GitHub, under the account GitHub Copilot is signed in to".into()),
         "opencode_cli" => Some("OpenCode's provider, under the account it is signed in to".into()),
         other => Some(format!("the provider {other:?}")),
     }

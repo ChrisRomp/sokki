@@ -51,12 +51,17 @@ fn install_command(kind: CliKind) -> Option<String> {
     if cfg!(windows) {
         return match kind {
             CliKind::Claude => Some("irm https://claude.ai/install.ps1 | iex".into()),
+            CliKind::Copilot => Some(
+                "winget install --id GitHub.Copilot --accept-source-agreements --accept-package-agreements"
+                    .into(),
+            ),
             CliKind::Codex | CliKind::OpenCode => None,
         };
     }
     match kind {
         CliKind::Codex => Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh".into()),
         CliKind::Claude => Some("curl -fsSL https://claude.ai/install.sh | bash".into()),
+        CliKind::Copilot => Some("curl -fsSL https://gh.io/copilot-install | bash".into()),
         CliKind::OpenCode => None,
     }
 }
@@ -150,7 +155,7 @@ pub fn install(kind: CliKind, progress: &dyn Fn(&str)) -> Result<PathBuf> {
 /// prints, for a "browser didn't open?" link. Blocks for up to 15 minutes.
 pub fn sign_in(kind: CliKind, path: &std::path::Path, url: &dyn Fn(&str)) -> Result<()> {
     let args: &[&str] = match kind {
-        CliKind::Codex => &["login"],
+        CliKind::Codex | CliKind::Copilot => &["login"],
         CliKind::Claude => &["auth", "login", "--claudeai"],
         CliKind::OpenCode => bail!("OpenCode signs in in its own settings"),
     };
@@ -216,7 +221,12 @@ pub fn sign_in(kind: CliKind, path: &std::path::Path, url: &dyn Fn(&str)) -> Res
     }
     match meeting_core::cli_llm::logged_in(kind, path) {
         Some(false) => bail!("{} says it is still signed out", kind.label()),
-        _ => Ok(()),
+        _ => {
+            if kind == CliKind::Copilot {
+                crate::llm::forget_copilot_models();
+            }
+            Ok(())
+        }
     }
 }
 
@@ -282,6 +292,10 @@ mod tests {
             install_command(CliKind::Claude).unwrap(),
             "irm https://claude.ai/install.ps1 | iex"
         );
+        assert_eq!(
+            install_command(CliKind::Copilot).unwrap(),
+            "winget install --id GitHub.Copilot --accept-source-agreements --accept-package-agreements"
+        );
         assert!(install_command(CliKind::Codex).is_none());
     }
 
@@ -298,6 +312,10 @@ mod tests {
         assert_eq!(
             install_command(CliKind::Claude).unwrap(),
             "curl -fsSL https://claude.ai/install.sh | bash"
+        );
+        assert_eq!(
+            install_command(CliKind::Copilot).unwrap(),
+            "curl -fsSL https://gh.io/copilot-install | bash"
         );
         assert!(install_command(CliKind::OpenCode).is_none());
     }
