@@ -349,7 +349,10 @@ async fn quota_status_on_client(client: &Client) -> Result<QuotaStatus, CopilotE
         if !snap.is_unlimited_entitlement {
             let pct = snap.remaining_percentage;
             min_pct = Some(min_pct.map_or(pct, |cur| cur.min(pct)));
-            if pct <= 0.0 && !snap.overage_allowed_with_exhausted_quota {
+            if pct <= 0.0
+                && !snap.overage_allowed_with_exhausted_quota
+                && !snap.usage_allowed_with_exhausted_quota
+            {
                 exhausted = true;
             }
             if let Some(ref reset) = snap.reset_date {
@@ -688,6 +691,176 @@ mod tests {
             .find(|(m, _)| m == "session.send" || m == "session.sendAndWait")
             .expect("session.send or session.sendAndWait sent");
         assert_eq!(send.1["responseFormat"]["type"], "json_schema");
+
+        drop(client);
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn mock_stdio_stream_verifies_quota_snapshot_aggregation() {
+        let scenarios: Vec<Value> = vec![
+            // 1. Unlimited entitlements only: not exhausted, no finite remaining %, no reset date.
+            json!({
+                "quotaSnapshots": {
+                    "chat": {
+                        "entitlementRequests": -1,
+                        "isUnlimitedEntitlement": true,
+                        "overage": 0.0,
+                        "overageAllowedWithExhaustedQuota": false,
+                        "remainingPercentage": 100.0,
+                        "resetDate": "2027-02-01T00:00:00Z",
+                        "usageAllowedWithExhaustedQuota": true,
+                        "usedRequests": 10
+                    }
+                }
+            }),
+            // 2. Exhausted finite quota WITH overage allowed + unlimited entitlement:
+            //    not marked exhausted, minimum remaining % is 0.0, reset timestamp captured.
+            json!({
+                "quotaSnapshots": {
+                    "chat": {
+                        "entitlementRequests": -1,
+                        "isUnlimitedEntitlement": true,
+                        "overage": 0.0,
+                        "overageAllowedWithExhaustedQuota": false,
+                        "remainingPercentage": 100.0,
+                        "usageAllowedWithExhaustedQuota": true,
+                        "usedRequests": 0
+                    },
+                    "completions": {
+                        "entitlementRequests": 100,
+                        "isUnlimitedEntitlement": false,
+                        "overage": 5.0,
+                        "overageAllowedWithExhaustedQuota": true,
+                        "remainingPercentage": 0.0,
+                        "resetDate": "2027-03-15T12:00:00Z",
+                        "usageAllowedWithExhaustedQuota": false,
+                        "usedRequests": 105
+                    }
+                }
+            }),
+            // 3. Exhausted finite quota WITHOUT overage + another finite quota with higher
+            //    remaining % and a later reset date: exhausted = true, min remaining % = 0.0,
+            //    resets_at picks the EARLIER of the two reset dates.
+            json!({
+                "quotaSnapshots": {
+                    "fast": {
+                        "entitlementRequests": 50,
+                        "isUnlimitedEntitlement": false,
+                        "overage": 0.0,
+                        "overageAllowedWithExhaustedQuota": false,
+                        "remainingPercentage": 42.5,
+                        "resetDate": "2027-04-20T00:00:00Z",
+                        "usageAllowedWithExhaustedQuota": false,
+                        "usedRequests": 29
+                    },
+                    "primary": {
+                        "entitlementRequests": 300,
+                        "isUnlimitedEntitlement": false,
+                        "overage": 0.0,
+                        "overageAllowedWithExhaustedQuota": false,
+                        "remainingPercentage": 0.0,
+                        "resetDate": "2027-04-01T00:00:00Z",
+                        "usageAllowedWithExhaustedQuota": false,
+                        "usedRequests": 300
+                    }
+                }
+            }),
+        ];
+
+        let (client_read, server_write) = tokio::io::duplex(64 * 1024);
+        let (server_read, client_write) = tokio::io::duplex(64 * 1024);
+
+        let server = tokio::spawn(async move {
+            let mut reader = BufReader::new(server_read);
+            let mut writer = server_write;
+            let mut idx = 0usize;
+            while let Some(msg) = read_rpc_frame(&mut reader).await {
+                let Some(id) = msg.get("id").cloned() else {
+                    continue;
+                };
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                match method {
+                    "connect" => {
+                        write_rpc_frame(
+                            &mut writer,
+                            &json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "ok": true,
+                                    "protocolVersion": SDK_PROTOCOL_VERSION,
+                                    "version": "1.0.128-mock"
+                                }
+                            }),
+                        )
+                        .await;
+                    }
+                    "account.getQuota" => {
+                        let result = scenarios
+                            .get(idx)
+                            .cloned()
+                            .unwrap_or_else(|| json!({ "quotaSnapshots": {} }));
+                        idx += 1;
+                        write_rpc_frame(
+                            &mut writer,
+                            &json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": result
+                            }),
+                        )
+                        .await;
+                    }
+                    _ => {
+                        write_rpc_frame(
+                            &mut writer,
+                            &json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": { "success": true }
+                            }),
+                        )
+                        .await;
+                    }
+                }
+            }
+        });
+
+        let temp = PathBuf::from("/tmp");
+        let client =
+            Client::from_streams(ClientMode::Empty, client_read, client_write, temp).unwrap();
+        client.verify_protocol_version().await.unwrap();
+
+        // Scenario 1: unlimited entitlements only.
+        let q1 = quota_status_on_client(&client).await.unwrap();
+        assert!(!q1.exhausted);
+        assert_eq!(q1.remaining_pct, None);
+        assert_eq!(q1.resets_at, None);
+
+        // Scenario 2: exhausted quota WITH overage allowed.
+        let q2 = quota_status_on_client(&client).await.unwrap();
+        assert!(
+            !q2.exhausted,
+            "overage allowed must not mark quota exhausted"
+        );
+        assert_eq!(q2.remaining_pct, Some(0.0));
+        assert_eq!(
+            q2.resets_at,
+            error::extract_reset_timestamp("2027-03-15T12:00:00Z")
+        );
+
+        // Scenario 3: exhausted quota WITHOUT overage + multiple reset dates.
+        let q3 = quota_status_on_client(&client).await.unwrap();
+        assert!(
+            q3.exhausted,
+            "exhausted quota without overage must report exhausted"
+        );
+        assert_eq!(q3.remaining_pct, Some(0.0));
+        let earlier = error::extract_reset_timestamp("2027-04-01T00:00:00Z").unwrap();
+        let later = error::extract_reset_timestamp("2027-04-20T00:00:00Z").unwrap();
+        assert!(earlier < later);
+        assert_eq!(q3.resets_at, Some(earlier));
 
         drop(client);
         let _ = server.await;

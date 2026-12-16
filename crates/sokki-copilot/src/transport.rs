@@ -43,6 +43,8 @@ pub fn spawn_args() -> Vec<OsString> {
 /// running and removes the temporary scratch directory.
 pub struct ChildGuard {
     child: Option<Child>,
+    #[cfg(windows)]
+    job: Option<win_job::WinJob>,
     temp_dir: Option<PathBuf>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
@@ -59,8 +61,18 @@ impl ChildGuard {
     /// Gracefully stop the client and terminate/reap the entire child process tree.
     pub async fn shutdown(mut self, client: Client) {
         let _ = tokio::time::timeout(Duration::from_secs(2), client.stop()).await;
+        #[cfg(windows)]
+        let job = self.job.take();
         if let Some(mut child) = self.child.take() {
+            #[cfg(windows)]
+            stop_child_tree(&mut child, job).await;
+            #[cfg(not(windows))]
             stop_child_tree(&mut child).await;
+        } else {
+            #[cfg(windows)]
+            if let Some(job) = job {
+                job.terminate();
+            }
         }
         if let Some(dir) = self.temp_dir.take() {
             let _ = std::fs::remove_dir_all(dir);
@@ -70,8 +82,18 @@ impl ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        let job = self.job.take();
         if let Some(mut child) = self.child.take() {
+            #[cfg(windows)]
+            kill_child_tree_now(&mut child, job);
+            #[cfg(not(windows))]
             kill_child_tree_now(&mut child);
+        } else {
+            #[cfg(windows)]
+            if let Some(job) = job {
+                job.terminate();
+            }
         }
         if let Some(dir) = self.temp_dir.take() {
             let _ = std::fs::remove_dir_all(dir);
@@ -79,43 +101,326 @@ impl Drop for ChildGuard {
     }
 }
 
+#[cfg(unix)]
+fn signal_process_group(pgid: u32, sig: libc::c_int) -> std::io::Result<()> {
+    let Ok(pgid_t) = libc::pid_t::try_from(pgid) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid pgid",
+        ));
+    };
+    if pgid_t <= 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "non-positive pgid",
+        ));
+    }
+    // SAFETY: `pgid_t` is the leader PID of a process group created by this
+    // process via `process_group(0)` and has not yet been reaped, so its PGID
+    // cannot be reused while we signal `-pgid_t`.
+    let rc = unsafe { libc::kill(-pgid_t, sig) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Returns `true` if any live (non-zombie) process remains in process group
+/// `pgid`, without reaping the leader (so `pgid` stays reserved until the final
+/// `SIGKILL`).
+#[cfg(target_os = "linux")]
+fn process_group_has_live_members(pgid: u32) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return signal_process_group(pgid, 0).is_ok();
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some(rparen) = stat.rfind(')') else {
+            continue;
+        };
+        let mut fields = stat[rparen + 1..].split_ascii_whitespace();
+        let Some(state) = fields.next() else {
+            continue;
+        };
+        let _ppid = fields.next();
+        let Some(pgrp) = fields.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pgrp == pgid && !matches!(state, "Z" | "X" | "x") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if any live (non-zombie) process remains in process group
+/// `pgid`, without reaping the leader (so `pgid` stays reserved until the final
+/// `SIGKILL`).
+#[cfg(target_os = "macos")]
+fn process_group_has_live_members(pgid: u32) -> bool {
+    const PROC_PGRP_ONLY: u32 = 2;
+
+    if signal_process_group(pgid, 0).is_err() {
+        return false;
+    }
+
+    // Check whether the leader itself is still running without reaping it.
+    // SAFETY: `siginfo_t` is POD and zero-initializing it before `waitid` is
+    // standard POSIX usage; `WNOWAIT` guarantees the child is not reaped.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pgid,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ECHILD) {
+            return true;
+        }
+    } else if info.si_pid == 0 {
+        // Leader has not exited yet.
+        return true;
+    }
+
+    // Leader has exited (now a zombie, still pinning `pgid`). Check whether
+    // any other process remains in process group `pgid`.
+    let mut buf = vec![0 as libc::pid_t; 64];
+    loop {
+        let buf_bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: `buf` is a valid writable buffer of `buf_bytes` bytes.
+        let bytes = unsafe {
+            libc::proc_listpids(PROC_PGRP_ONLY, pgid, buf.as_mut_ptr().cast(), buf_bytes)
+        };
+        if bytes <= 0 {
+            return false;
+        }
+        let count = (bytes as usize) / std::mem::size_of::<libc::pid_t>();
+        if buf[..count]
+            .iter()
+            .any(|&pid| pid > 0 && pid as u32 != pgid)
+        {
+            return true;
+        }
+        if count < buf.len() {
+            return false;
+        }
+        if buf.len() >= 4096 {
+            return true;
+        }
+        buf.resize(buf.len() * 2, 0);
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn process_group_has_live_members(pgid: u32) -> bool {
+    signal_process_group(pgid, 0).is_ok()
+}
+
 /// Gracefully signal the child's process group/tree, escalate to SIGKILL if
 /// anything remains alive, and reap the leader child process.
+#[cfg(not(windows))]
 async fn stop_child_tree(child: &mut Child) {
     #[cfg(unix)]
     if let Some(pgid) = child.id() {
         // The leader has not been reaped yet, so its PID/PGID cannot be reused
         // while we signal the process group.
-        let target = format!("-{pgid}");
-        let _ = tokio::process::Command::new("/bin/kill")
-            .args(["-TERM", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
-        while tokio::time::Instant::now() < deadline {
-            if !process_group_alive(pgid).await {
-                break;
+        let term_res = signal_process_group(pgid, libc::SIGTERM);
+        let gone = matches!(
+            term_res,
+            Err(ref e) if e.raw_os_error() == Some(libc::ESRCH)
+        );
+        if !gone {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+            while tokio::time::Instant::now() < deadline {
+                if !process_group_has_live_members(pgid) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            let _ = signal_process_group(pgid, libc::SIGKILL);
         }
-
-        let _ = tokio::process::Command::new("/bin/kill")
-            .args(["-KILL", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
     }
 
-    #[cfg(windows)]
-    if let Some(pid) = child.id() {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+}
+
+/// Gracefully stop the Windows child process tree via its kill-on-close Job
+/// Object (falling back to tree termination only if job assignment failed),
+/// then reap the leader child process.
+#[cfg(windows)]
+async fn stop_child_tree(child: &mut Child, job: Option<win_job::WinJob>) {
+    if let Some(job) = job {
+        // Give the root a brief moment to exit cleanly on its own after
+        // `client.stop()`, then terminate the entire Job Object so any
+        // helper descendants are killed even if the root launcher exited early.
+        let _ = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
+        job.terminate();
+        drop(job);
+    } else if let Some(pid) = child.id() {
+        win_job::fallback_terminate_pid_async(pid).await;
+    }
+
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+}
+
+/// Synchronous process-tree kill used from `Drop` and early spawn-failure paths.
+#[cfg(not(windows))]
+fn kill_child_tree_now(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(pgid) = child.id() {
+        let _ = signal_process_group(pgid, libc::SIGKILL);
+    }
+
+    let _ = child.start_kill();
+}
+
+/// Synchronous process-tree kill on Windows used from `Drop` and early failure paths.
+#[cfg(windows)]
+fn kill_child_tree_now(child: &mut Child, job: Option<win_job::WinJob>) {
+    if let Some(job) = job {
+        job.terminate();
+        drop(job);
+    } else if let Some(pid) = child.id() {
+        win_job::fallback_terminate_pid_sync(pid);
+    }
+
+    let _ = child.start_kill();
+}
+
+#[cfg(windows)]
+mod win_job {
+    use std::mem::size_of;
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    use std::ptr::null;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenThread, ResumeThread, CREATE_NO_WINDOW, THREAD_SUSPEND_RESUME,
+    };
+
+    /// RAII wrapper around a kill-on-close Windows Job Object handle.
+    pub struct WinJob(HANDLE);
+
+    // SAFETY: Win32 Job Object handles are kernel handles that can be moved
+    // across threads and terminated/closed from any thread.
+    unsafe impl Send for WinJob {}
+    unsafe impl Sync for WinJob {}
+
+    impl WinJob {
+        pub fn create_kill_on_close() -> Option<Self> {
+            // SAFETY: Creating an anonymous Job Object with default security.
+            let handle = unsafe { CreateJobObjectW(null(), null()) };
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: `info` matches `JobObjectExtendedLimitInformation` and its
+            // exact byte size is passed.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                return None;
+            }
+            Some(Self(handle))
+        }
+
+        pub fn assign(&self, process_handle: HANDLE) -> bool {
+            // SAFETY: `self.0` is an owned Job Object handle and `process_handle`
+            // is a live child process handle from `tokio::process::Child`.
+            unsafe { AssignProcessToJobObject(self.0, process_handle) != 0 }
+        }
+
+        pub fn terminate(&self) {
+            // SAFETY: Terminates all processes in this Job Object.
+            unsafe {
+                let _ = TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for WinJob {
+        fn drop(&mut self) {
+            self.terminate();
+            // SAFETY: `self.0` is exclusively owned by `WinJob` and closed once.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Resume the primary thread(s) of a process created with `CREATE_SUSPENDED`.
+    pub fn resume_process_threads(pid: u32) -> bool {
+        // SAFETY: Taking a thread snapshot of the system is read-only.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        let mut resumed = false;
+        // SAFETY: `entry.dwSize` is initialized before calling `Thread32First`/`Next`.
+        if unsafe { Thread32First(snap, &mut entry) } != 0 {
+            loop {
+                if entry.th32OwnerProcessID == pid {
+                    let thread =
+                        unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                    if !thread.is_null() && thread != INVALID_HANDLE_VALUE {
+                        if unsafe { ResumeThread(thread) } != u32::MAX {
+                            resumed = true;
+                        }
+                        unsafe {
+                            let _ = CloseHandle(thread);
+                        }
+                    }
+                }
+                entry.dwSize = size_of::<THREADENTRY32>() as u32;
+                if unsafe { Thread32Next(snap, &mut entry) } == 0 {
+                    break;
+                }
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(snap);
+        }
+        resumed
+    }
+
+    pub async fn fallback_terminate_pid_async(pid: u32) {
         let mut kill = tokio::process::Command::new("taskkill");
         kill.args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(Stdio::null())
@@ -125,26 +430,7 @@ async fn stop_child_tree(child: &mut Child) {
         let _ = kill.status().await;
     }
 
-    let _ = child.start_kill();
-    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-}
-
-/// Synchronous process-tree kill used from `Drop` and early spawn-failure paths.
-fn kill_child_tree_now(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(pgid) = child.id() {
-        let _ = std::process::Command::new("/bin/kill")
-            .args(["-KILL", &format!("-{pgid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-
-    #[cfg(windows)]
-    if let Some(pid) = child.id() {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    pub fn fallback_terminate_pid_sync(pid: u32) {
         let _ = std::process::Command::new("taskkill")
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(Stdio::null())
@@ -153,20 +439,6 @@ fn kill_child_tree_now(child: &mut Child) {
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
-
-    let _ = child.start_kill();
-}
-
-#[cfg(unix)]
-async fn process_group_alive(pgid: u32) -> bool {
-    tokio::process::Command::new("/bin/kill")
-        .args(["-0", &format!("-{pgid}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await
-        .is_ok_and(|s| s.success())
 }
 
 /// Create an isolated ephemeral scratch directory containing `work/` and `config/`.
@@ -222,16 +494,60 @@ pub async fn spawn_client(
         }
     })?;
 
-    let stdout = child.stdout.take().ok_or_else(|| {
-        kill_child_tree_now(&mut child);
-        let _ = std::fs::remove_dir_all(&root);
-        CopilotError::new(FailureKind::Failed, "copilot stdout pipe missing")
-    })?;
-    let stdin = child.stdin.take().ok_or_else(|| {
-        kill_child_tree_now(&mut child);
-        let _ = std::fs::remove_dir_all(&root);
-        CopilotError::new(FailureKind::Failed, "copilot stdin pipe missing")
-    })?;
+    // On Windows the process starts suspended (`CREATE_SUSPENDED`), so assign
+    // it to a kill-on-close Job Object BEFORE resuming it to ensure no helper
+    // process can escape the job tree even if the launcher exits early.
+    #[cfg(windows)]
+    let job = {
+        let job = win_job::WinJob::create_kill_on_close().and_then(|job| {
+            let handle = child.raw_handle()?;
+            if job.assign(handle) {
+                Some(job)
+            } else {
+                log::debug!("copilot: failed to assign child to Windows Job Object");
+                None
+            }
+        });
+        let resumed = child.id().is_some_and(win_job::resume_process_threads);
+        if !resumed {
+            kill_child_tree_now(&mut child, job);
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(CopilotError::new(
+                FailureKind::Failed,
+                "failed to resume spawned copilot process",
+            ));
+        }
+        job
+    };
+
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            #[cfg(windows)]
+            kill_child_tree_now(&mut child, job);
+            #[cfg(not(windows))]
+            kill_child_tree_now(&mut child);
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(CopilotError::new(
+                FailureKind::Failed,
+                "copilot stdout pipe missing",
+            ));
+        }
+    };
+    let stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            #[cfg(windows)]
+            kill_child_tree_now(&mut child, job);
+            #[cfg(not(windows))]
+            kill_child_tree_now(&mut child);
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(CopilotError::new(
+                FailureKind::Failed,
+                "copilot stdin pipe missing",
+            ));
+        }
+    };
     let stderr = child.stderr.take();
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_LIMIT)));
@@ -257,6 +573,8 @@ pub async fn spawn_client(
 
     let guard = ChildGuard {
         child: Some(child),
+        #[cfg(windows)]
+        job,
         temp_dir: Some(root),
         stderr_tail,
     };
@@ -328,8 +646,8 @@ fn build_command(
 
     #[cfg(windows)]
     {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
 
     cmd
@@ -338,6 +656,28 @@ fn build_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn pid_is_alive(pid: u32) -> bool {
+        let Ok(pid_t) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only checks process existence.
+        unsafe { libc::kill(pid_t, 0) == 0 }
+    }
+
+    #[cfg(unix)]
+    async fn assert_pid_dead(pid: u32, label: &str) {
+        let mut alive = true;
+        for _ in 0..20 {
+            if !pid_is_alive(pid) {
+                alive = false;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive, "process {pid} survived {label}");
+    }
 
     #[test]
     fn spawn_args_enforce_stdio_and_isolation() {
@@ -434,23 +774,8 @@ mod tests {
         );
 
         // Both the leader and its background grandchild must be dead.
-        for pid in [leader_pid, grandchild_pid] {
-            let mut alive = true;
-            for _ in 0..20 {
-                let status = std::process::Command::new("/bin/kill")
-                    .args(["-0", &pid.to_string()])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .unwrap();
-                if !status.success() {
-                    alive = false;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            assert!(!alive, "process {pid} survived timeout shutdown");
-        }
+        assert_pid_dead(leader_pid, "timeout shutdown").await;
+        assert_pid_dead(grandchild_pid, "timeout shutdown").await;
 
         let _ = std::fs::remove_dir_all(&fixture_dir);
     }
@@ -499,6 +824,219 @@ mod tests {
         assert!(
             !scratch_root.exists(),
             "scratch root {} was not removed after early exit",
+            scratch_root.display()
+        );
+
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_guard_after_handshake_kills_descendant_and_cleans_scratch() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture_dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-transport-test-drop-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+
+        let marker = fixture_dir.join("marker.txt");
+        let script = fixture_dir.join("fake-copilot-handshake.sh");
+        let proto = copilot_sdk::SDK_PROTOCOL_VERSION;
+        // Minimal POSIX sh stdio JSON-RPC server that answers the SDK's initial
+        // `connect` handshake while keeping a background descendant alive.
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 sleep 60 &\n\
+                 CHILD_PID=$!\n\
+                 printf '%s\\n%s\\n%s\\n' \"$$\" \"$CHILD_PID\" \"$PWD\" > \"{}\"\n\
+                 LEN=0\n\
+                 while IFS= read -r LINE; do\n\
+                   CLEAN=$(printf '%s' \"$LINE\" | tr -d '\\r')\n\
+                   [ -z \"$CLEAN\" ] && break\n\
+                   case \"$CLEAN\" in\n\
+                     Content-Length:*|content-length:*)\n\
+                       LEN=$(printf '%s' \"$CLEAN\" | sed 's/^[^:]*:[[:space:]]*//')\n\
+                       ;;\n\
+                   esac\n\
+                 done\n\
+                 PAYLOAD=$(dd bs=1 count=\"$LEN\" 2>/dev/null)\n\
+                 REQ_ID=$(printf '%s' \"$PAYLOAD\" | sed -n 's/.*\"id\"[[:space:]]*:[[:space:]]*\\([^,}}]*\\).*/\\1/p')\n\
+                 [ -z \"$REQ_ID\" ] && REQ_ID=1\n\
+                 RESP=$(printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"ok\":true,\"protocolVersion\":{},\"version\":\"1.0.128-mock\"}}}}' \"$REQ_ID\")\n\
+                 printf 'Content-Length: %d\\r\\n\\r\\n%s' \"${{#RESP}}\" \"$RESP\"\n\
+                 sleep 60\n",
+                marker.display(),
+                proto
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let (client, guard, work_dir, _config_dir) =
+            spawn_client(&script, false, Duration::from_secs(5), None)
+                .await
+                .expect("handshake succeeds");
+
+        let info = std::fs::read_to_string(&marker).expect("marker written");
+        let lines: Vec<&str> = info.lines().collect();
+        assert_eq!(lines.len(), 3, "unexpected marker contents: {info:?}");
+        let leader_pid: u32 = lines[0].parse().unwrap();
+        let grandchild_pid: u32 = lines[1].parse().unwrap();
+        let scratch_root = work_dir.parent().unwrap().to_path_buf();
+
+        assert!(scratch_root.exists(), "scratch dir should exist while live");
+        assert!(
+            pid_is_alive(grandchild_pid),
+            "descendant {grandchild_pid} should still be alive after handshake"
+        );
+
+        // Drop the guard directly without calling `shutdown()` to exercise `Drop`.
+        drop(guard);
+        drop(client);
+
+        assert!(
+            !scratch_root.exists(),
+            "scratch root {} must be removed on Drop",
+            scratch_root.display()
+        );
+        assert_pid_dead(leader_pid, "ChildGuard::drop").await;
+        assert_pid_dead(grandchild_pid, "ChildGuard::drop").await;
+
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_skips_grace_wait_when_leader_exited_without_descendants() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture_dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-transport-test-fast-exit-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+
+        let script = fixture_dir.join("fake-copilot-fast-exit.sh");
+        let proto = copilot_sdk::SDK_PROTOCOL_VERSION;
+        // Completes the handshake and exits immediately with no descendants.
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 LEN=0\n\
+                 while IFS= read -r LINE; do\n\
+                   CLEAN=$(printf '%s' \"$LINE\" | tr -d '\\r')\n\
+                   [ -z \"$CLEAN\" ] && break\n\
+                   case \"$CLEAN\" in\n\
+                     Content-Length:*|content-length:*)\n\
+                       LEN=$(printf '%s' \"$CLEAN\" | sed 's/^[^:]*:[[:space:]]*//')\n\
+                       ;;\n\
+                   esac\n\
+                 done\n\
+                 PAYLOAD=$(dd bs=1 count=\"$LEN\" 2>/dev/null)\n\
+                 REQ_ID=$(printf '%s' \"$PAYLOAD\" | sed -n 's/.*\"id\"[[:space:]]*:[[:space:]]*\\([^,}}]*\\).*/\\1/p')\n\
+                 [ -z \"$REQ_ID\" ] && REQ_ID=1\n\
+                 RESP=$(printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"ok\":true,\"protocolVersion\":{},\"version\":\"1.0.128-mock\"}}}}' \"$REQ_ID\")\n\
+                 printf 'Content-Length: %d\\r\\n\\r\\n%s' \"${{#RESP}}\" \"$RESP\"\n\
+                 exit 0\n",
+                proto
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let (client, guard, work_dir, _config_dir) =
+            spawn_client(&script, false, Duration::from_secs(5), None)
+                .await
+                .expect("handshake succeeds");
+        let scratch_root = work_dir.parent().unwrap().to_path_buf();
+
+        // Give the leader a brief tick to finish exiting into a zombie state.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let started = std::time::Instant::now();
+        guard.shutdown(client).await;
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "shutdown waited {elapsed:?} for an already-exited zombie leader"
+        );
+        assert!(
+            !scratch_root.exists(),
+            "scratch root {} must be removed on shutdown",
+            scratch_root.display()
+        );
+
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn spawn_client_timeout_stops_process_tree_and_cleans_scratch_windows() {
+        let fixture_dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-transport-test-win-hang-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+
+        let marker = fixture_dir.join("marker.txt");
+        let script = fixture_dir.join("fake-copilot.cmd");
+        std::fs::write(
+            &script,
+            format!(
+                "@echo off\r\n\
+                 start /b ping -n 60 127.0.0.1 >nul\r\n\
+                 > \"{}\" (\r\n\
+                   echo %CD%\r\n\
+                   echo %PATH%\r\n\
+                 )\r\n\
+                 ping -n 60 127.0.0.1 >nul\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+
+        let base_path = std::env::var("PATH").unwrap_or_default();
+        let custom_path = format!(r"C:\sokki-custom-bin;{base_path}");
+        let err = match spawn_client(
+            &script,
+            false,
+            Duration::from_millis(600),
+            Some(&custom_path),
+        )
+        .await
+        {
+            Ok(_) => panic!("expected Timeout error"),
+            Err(err) => err,
+        };
+        assert_eq!(err.failure, FailureKind::Timeout, "unexpected error: {err}");
+
+        let info = std::fs::read_to_string(&marker).expect("fake cmd wrote marker");
+        let lines: Vec<&str> = info.lines().collect();
+        assert!(lines.len() >= 2, "unexpected marker contents: {info:?}");
+        let work_dir = PathBuf::from(lines[0].trim());
+        assert!(
+            lines[1].contains(r"C:\sokki-custom-bin"),
+            "extended PATH must reach Windows child: {}",
+            lines[1]
+        );
+
+        let scratch_root = work_dir.parent().unwrap();
+        assert!(
+            !scratch_root.exists(),
+            "scratch root {} was not removed",
             scratch_root.display()
         );
 

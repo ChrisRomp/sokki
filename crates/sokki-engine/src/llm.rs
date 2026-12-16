@@ -2698,4 +2698,169 @@ mod tests {
         assert_eq!(r1, r2);
         assert_eq!(r2[0].id, "claude-sonnet-4.6");
     }
+
+    #[test]
+    fn copilot_catalog_cache_recovers_waiter_after_fetcher_panic() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc, Barrier};
+
+        let cache = Arc::new(CopilotCatalogCache::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Barrier::new(2));
+        let waiter_started = Arc::new(Barrier::new(2));
+        let bin = Arc::new(PathBuf::from("/opt/homebrew/bin/copilot"));
+
+        // Thread 1 holds `in_flight`, waits until thread 2 is about to block
+        // on the Condvar, then panics inside the fetcher.
+        let c1 = Arc::clone(&cache);
+        let calls1 = Arc::clone(&calls);
+        let entered1 = Arc::clone(&entered);
+        let waiter_started1 = Arc::clone(&waiter_started);
+        let bin1 = Arc::clone(&bin);
+        let t1 = std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = c1.get_or_fetch(
+                    &bin1,
+                    false,
+                    Duration::from_secs(300),
+                    std::time::Instant::now,
+                    |_| {
+                        calls1.fetch_add(1, Ordering::SeqCst);
+                        entered1.wait();
+                        waiter_started1.wait();
+                        // Brief pause so t2 enters `cvar.wait` before the panic unwinds.
+                        std::thread::sleep(Duration::from_millis(30));
+                        panic!("simulated fetcher panic");
+                    },
+                );
+            }));
+        });
+
+        // Wait until t1 is inside `fetch` (so `in_flight` is populated).
+        entered.wait();
+
+        // Thread 2 waits on t1's in-flight fetch; after t1 panics, `InFlightGuard`
+        // must wake t2 so it performs a fresh fetch instead of deadlocking.
+        let (tx, rx) = mpsc::channel();
+        let c2 = Arc::clone(&cache);
+        let calls2 = Arc::clone(&calls);
+        let waiter_started2 = Arc::clone(&waiter_started);
+        let bin2 = Arc::clone(&bin);
+        let t2 = std::thread::spawn(move || {
+            waiter_started2.wait();
+            let res = c2.get_or_fetch(
+                &bin2,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls2.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "recovered-model".into(),
+                        name: "Recovered Model".into(),
+                        is_auto: false,
+                    }])
+                },
+            );
+            let _ = tx.send(res);
+        });
+
+        let recovered = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("waiter must wake after fetcher panic instead of hanging")
+            .expect("waiter fresh fetch succeeds");
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].id, "recovered-model");
+
+        // Subsequent lookup hits the recovered cache entry without re-fetching.
+        let cached = cache
+            .get_or_fetch(
+                &bin,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![])
+                },
+            )
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(cached, recovered);
+    }
+
+    #[test]
+    fn copilot_catalog_cache_forget_during_inflight_fetch_discards_stale_result() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let cache = Arc::new(CopilotCatalogCache::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let bin = Arc::new(PathBuf::from("/opt/homebrew/bin/copilot"));
+
+        let c1 = Arc::clone(&cache);
+        let calls1 = Arc::clone(&calls);
+        let entered1 = Arc::clone(&entered);
+        let release1 = Arc::clone(&release);
+        let bin1 = Arc::clone(&bin);
+        let t1 = std::thread::spawn(move || {
+            c1.get_or_fetch(
+                &bin1,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls1.fetch_add(1, Ordering::SeqCst);
+                    entered1.wait();
+                    release1.wait();
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "stale-pre-login".into(),
+                        name: "Stale".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap()
+        });
+
+        // Wait until t1 is inside `fetch`, then invalidate with `forget()` before
+        // letting t1 complete.
+        entered.wait();
+        cache.forget();
+        release.wait();
+
+        let inflight_res = t1.join().unwrap();
+        assert_eq!(inflight_res[0].id, "stale-pre-login");
+
+        // Because `forget()` ran while t1 was in flight, its result must NOT be
+        // stored in the cache; the next lookup must fetch fresh models.
+        let next = cache
+            .get_or_fetch(
+                &bin,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "fresh-post-login".into(),
+                        name: "Fresh".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "stale in-flight result must not populate cache after concurrent forget()"
+        );
+        assert_eq!(next[0].id, "fresh-post-login");
+    }
 }
