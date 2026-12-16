@@ -744,6 +744,7 @@ mod tests {
     fn only_a_cli_or_cloud_model_judges() {
         assert!(may_judge("claude_cli"));
         assert!(may_judge("codex_cli"));
+        assert!(may_judge("copilot_cli"));
         assert!(!may_judge("builtin"), "Gemma harmed 15 of 58 real words");
     }
 

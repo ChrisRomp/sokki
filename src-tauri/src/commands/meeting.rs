@@ -666,13 +666,16 @@ pub fn restore_meeting_summary(app: AppHandle, id: String) -> Result<(), String>
 }
 
 /// Writes a waiting summary now with the person's signed-in CLI
-/// ("claude_cli" or "codex_cli"), once, leaving the chosen model as it is:
-/// the meeting card's way out while the model on this Mac waits.
+/// ("claude_cli", "codex_cli" or "copilot_cli"), once, leaving the chosen
+/// model as it is: the meeting card's way out while the model on this Mac waits.
 #[cfg(meetings)]
 #[tauri::command]
 #[specta::specta]
 pub fn summarize_meeting_with(app: AppHandle, id: String, provider: String) -> Result<(), String> {
-    if !matches!(provider.as_str(), "claude_cli" | "codex_cli") {
+    if !matches!(
+        provider.as_str(),
+        "claude_cli" | "codex_cli" | "copilot_cli"
+    ) {
         return Err(format!("Not a CLI: {provider}"));
     }
     let store = app.state::<Arc<MeetingStore>>();
@@ -923,9 +926,50 @@ pub async fn claude_logins(app: AppHandle) -> Result<Vec<ClaudeLogin>, String> {
     .map_err(|e| e.to_string())
 }
 
+/// A GitHub Copilot model returned by `models.list()` for Settings › Models.
+#[derive(serde::Serialize, specta::Type, Clone, Debug)]
+pub struct CopilotModelChoice {
+    pub id: String,
+    pub name: String,
+    pub is_auto: bool,
+}
+
+/// Lists the models available under the signed-in GitHub Copilot account
+/// via JSON-RPC without spending tokens. Cached for 5 minutes unless
+/// `force` is true.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_copilot_models(
+    app: AppHandle,
+    force: Option<bool>,
+) -> Result<Vec<CopilotModelChoice>, String> {
+    let s = crate::settings::get_settings(&app);
+    let llm = sokki_engine::llm::LlmSettings {
+        provider: s.meetings.llm_provider.clone(),
+        cli_path: s.meetings.cli_path.clone(),
+        ..Default::default()
+    };
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        sokki_engine::llm::copilot_models(&llm, force).map(|models| {
+            models
+                .into_iter()
+                .map(|m| CopilotModelChoice {
+                    id: m.id,
+                    name: m.name,
+                    is_auto: m.is_auto,
+                })
+                .collect()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
 /// Opens Terminal with the CLI's own sign-in (`claude auth login`,
-/// `codex login`): the person signs in through the vendor's flow; Sokki
-/// never sees the login. The one window this opens is the click's result.
+/// `codex login`, `copilot login`): the person signs in through the vendor's
+/// flow; Sokki never sees the login. The one window this opens is the click's result.
 #[cfg(meetings)]
 #[tauri::command]
 #[specta::specta]
@@ -940,7 +984,7 @@ pub async fn open_cli_login(app: AppHandle, provider: String) -> Result<(), Stri
     .ok_or_else(|| format!("{} not found", kind.label()))?;
     let login = match kind {
         meeting_core::cli_llm::CliKind::Claude => "auth login",
-        meeting_core::cli_llm::CliKind::Codex => "login",
+        meeting_core::cli_llm::CliKind::Codex | meeting_core::cli_llm::CliKind::Copilot => "login",
         meeting_core::cli_llm::CliKind::OpenCode => "auth login",
     };
     // Windows: the CLI in a console window of its own.

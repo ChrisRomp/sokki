@@ -866,7 +866,8 @@ pub struct MeetingSettings {
     /// provider gets the transcript; its API key is the one stored for
     /// that provider under `post_process_api_keys`. Or a coding CLI the
     /// person already has, signed in to their own subscription:
-    /// "claude_cli" (Claude Code), "codex_cli" (OpenAI Codex) or
+    /// "claude_cli" (Claude Code), "codex_cli" (OpenAI Codex),
+    /// "copilot_cli" (GitHub Copilot) or
     /// "opencode_cli" (OpenCode; no row in the settings window yet). The
     /// transcript then goes to that vendor under their account; if
     /// the CLI fails, the built-in model takes over and a notice says so
@@ -882,8 +883,9 @@ pub struct MeetingSettings {
     /// Model on the local server.
     pub llm_model: String,
     /// Model for a CLI provider: "opus", "sonnet", "haiku" for Claude
-    /// Code, a model name for Codex. Empty: Sokki's default
-    /// (`sokki_engine::llm::default_cli_model`).
+    /// Code, a model name for Codex or GitHub Copilot. Empty: Sokki's
+    /// default (`sokki_engine::llm::default_cli_model`, or Copilot Fusion
+    /// Auto for GitHub Copilot).
     pub cli_model: String,
     /// Path of the CLI binary, when Sokki doesn't find it by itself (it
     /// looks on PATH, in ~/.local/bin, /opt/homebrew/bin, ~/.claude/local,

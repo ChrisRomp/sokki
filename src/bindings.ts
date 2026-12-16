@@ -1812,6 +1812,19 @@ async claudeLogins() : Promise<Result<ClaudeLogin[], string>> {
 }
 },
 /**
+ * Lists the models available under the signed-in GitHub Copilot account
+ * via JSON-RPC without spending tokens. Cached for 5 minutes unless
+ * `force` is true.
+ */
+async listCopilotModels(force: boolean | null) : Promise<Result<CopilotModelChoice[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_copilot_models", { force }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Opens Terminal with the CLI's own sign-in (`claude auth login`,
  * `codex login`): the person signs in through the vendor's flow; Sokki
  * never sees the login. The one window this opens is the click's result.
@@ -4765,6 +4778,10 @@ url: string | null;
  * What went wrong ("failed").
  */
 error: string | null }
+/**
+ * A GitHub Copilot model returned by `models.list()` for Settings › Models.
+ */
+export type CopilotModelChoice = { id: string; name: string; is_auto: boolean }
 export type FoundLlmCli = { provider: string; path: string; 
 /**
  * Signed in (asked without spending tokens); null: couldn't ask.

@@ -22,6 +22,7 @@ pub(crate) fn sends_to(provider: &str) -> Option<String> {
     let name = match provider.trim() {
         "anthropic" | "claude_cli" => "Anthropic",
         "openai" | "codex_cli" => "OpenAI",
+        "copilot_cli" => "GitHub",
         "openrouter" => "OpenRouter",
         // Whichever provider the person signed in to in OpenCode.
         "opencode_cli" => "OpenCode",
@@ -401,6 +402,7 @@ mod tests {
         assert_eq!(sends_to("claude_cli").as_deref(), Some("Anthropic"));
         assert_eq!(sends_to("anthropic").as_deref(), Some("Anthropic"));
         assert_eq!(sends_to("codex_cli").as_deref(), Some("OpenAI"));
+        assert_eq!(sends_to("copilot_cli").as_deref(), Some("GitHub"));
         assert_eq!(sends_to("openrouter").as_deref(), Some("OpenRouter"));
         assert_eq!(sends_to("builtin"), None);
         assert_eq!(sends_to("local"), None);

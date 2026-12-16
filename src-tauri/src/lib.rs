@@ -1057,6 +1057,7 @@ pub fn run(cli_args: CliArgs) {
             commands::meeting::meeting_llm_status,
             commands::meeting::find_llm_clis,
             commands::meeting::claude_logins,
+            commands::meeting::list_copilot_models,
             commands::meeting::open_cli_login,
             commands::meeting::set_up_llm_cli,
             commands::meeting::retry_cli_now,
