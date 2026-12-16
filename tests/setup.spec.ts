@@ -389,6 +389,43 @@ test.describe("Models: speech and meeting notes on one screen", () => {
     expect(await calls(page)).not.toContain("pull_meeting_llm");
   });
 
+  test("Intel Mac: picking GitHub Copilot enables CLI dictation cleanup with copilot_cli", async ({
+    page,
+  }) => {
+    await at(page, "model", {
+      builtin: "unavailable",
+      clis: [
+        {
+          provider: "copilot_cli",
+          path: "/opt/homebrew/bin/copilot",
+          logged_in: true,
+        },
+      ],
+    });
+    await page.getByRole("radio", { name: /GitHub Copilot/ }).click();
+    await expect(
+      page.getByText(/Deine Transkripte und Diktate gehen an GitHub/),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /herunterladen|Weiter/ }).click();
+    await expect
+      .poll(async () => (await args(page, "set_meeting_settings")).at(-1))
+      .toMatchObject({
+        settings: { llm_provider: "copilot_cli", summary_enabled: true },
+      });
+    await expect
+      .poll(
+        async () =>
+          await args(page, "change_dictation_cleanup_cli_provider_setting"),
+      )
+      .toEqual([{ provider: "copilot_cli" }]);
+    await expect
+      .poll(
+        async () => await args(page, "change_dictation_cleanup_cli_setting"),
+      )
+      .toEqual([{ enabled: true }]);
+    expect(await calls(page)).not.toContain("pull_meeting_llm");
+  });
+
   test("Intel Mac, set up later: nothing is sent anywhere", async ({
     page,
   }) => {

@@ -282,7 +282,12 @@ export const WorkflowsPage: React.FC = () => {
   const agentLabel =
     view.agents.find((a) => a.id === view.tasks.agent)?.label ?? "Claude Code";
   const anyAgent = view.agents.some((a) => a.installed);
-  const company = view.tasks.agent === "codex" ? "OpenAI" : "Anthropic";
+  const company =
+    view.tasks.agent === "codex"
+      ? "OpenAI"
+      : view.tasks.agent === "copilot"
+        ? "GitHub"
+        : "Anthropic";
   const waiting = view.waiting;
 
   const minutes = (seconds: number) =>

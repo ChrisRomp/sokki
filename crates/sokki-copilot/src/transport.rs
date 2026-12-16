@@ -434,7 +434,8 @@ pub fn create_scratch_dirs() -> Result<(PathBuf, PathBuf, PathBuf), CopilotError
     Ok((root, work_dir, config_dir))
 }
 
-/// Spawn `binary` in stdio server mode and complete the SDK protocol handshake.
+/// Spawn `binary` in stdio server mode (`ClientMode::Empty`, ephemeral scratch
+/// working directory) and complete the SDK protocol handshake.
 ///
 /// When `env_path` is provided, it is set as the child's `PATH` so launchers
 /// (Homebrew, npm, nvm, Volta, Windows shims) can resolve their runtime even
@@ -445,11 +446,40 @@ pub async fn spawn_client(
     startup_timeout: Duration,
     env_path: Option<&str>,
 ) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
-    let (root, work_dir, config_dir) = create_scratch_dirs()?;
+    spawn_client_with_options(
+        binary,
+        background,
+        startup_timeout,
+        env_path,
+        ClientMode::Empty,
+        None,
+    )
+    .await
+}
+
+/// Spawn `binary` in stdio server mode with an explicit [`ClientMode`] and
+/// optional caller-owned `working_dir`.
+///
+/// Even when `working_dir` is provided, an isolated ephemeral scratch directory
+/// is still created for `config_dir` and removed on shutdown/drop; the caller's
+/// `working_dir` itself is never deleted.
+pub async fn spawn_client_with_options(
+    binary: &Path,
+    background: bool,
+    startup_timeout: Duration,
+    env_path: Option<&str>,
+    mode: ClientMode,
+    working_dir: Option<&Path>,
+) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    let (root, scratch_work_dir, config_dir) = create_scratch_dirs()?;
+    let effective_work_dir = match working_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => scratch_work_dir,
+    };
     let args = spawn_args();
 
     let mut cmd = build_command(binary, &args, background, env_path);
-    cmd.current_dir(&work_dir)
+    cmd.current_dir(&effective_work_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -563,11 +593,11 @@ pub async fn spawn_client(
         stderr_tail,
     };
 
-    let client = Client::from_streams(ClientMode::Empty, stdout, stdin, work_dir.clone())
+    let client = Client::from_streams(mode, stdout, stdin, effective_work_dir.clone())
         .map_err(|e| classify_error(&e.to_string(), &guard.stderr_summary()))?;
 
     match tokio::time::timeout(startup_timeout, client.verify_protocol_version()).await {
-        Ok(Ok(())) => Ok((client, guard, work_dir, config_dir)),
+        Ok(Ok(())) => Ok((client, guard, effective_work_dir, config_dir)),
         Ok(Err(e)) => {
             // Give the stderr reader task a brief tick to drain final lines
             // written right before the child exited.

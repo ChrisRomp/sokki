@@ -715,6 +715,7 @@ const KEYS: &[&str] = &[
     "post_process_provider_id",
     "dictation_cleanup_enabled",
     "dictation_cleanup_cli",
+    "dictation_cleanup_cli_provider",
     "dictation_cleanup_cli_model",
     "autocorrect_enabled",
     "autocorrect_add_words",
@@ -1272,25 +1273,42 @@ impl<'a> Live<'a> {
             setting: "autocorrect_add_words",
             section: Some("Cloud language model"),
         });
-        let claude_cleanup = self.on("dictation_cleanup_cli");
+        let cli_cleanup = self.on("dictation_cleanup_cli");
+        let cli_is_copilot = match self.text("dictation_cleanup_cli_provider").as_str() {
+            "copilot_cli" => true,
+            "claude_cli" => false,
+            _ => self.text("meetings.llm_provider") == "copilot_cli",
+        };
         let pp = self.on("post_process_enabled");
         let pp_provider = self.text("post_process_provider_id");
         let pp_local = pp_provider == "apple_intelligence";
         v.push(Flow {
             id: "dictation_cleanup",
             name: "Dictation cleanup",
-            on: claude_cleanup || (pp && !pp_local),
+            on: cli_cleanup || (pp && !pp_local),
             detail: {
-                let mut d = if claude_cleanup {
-                    format!(
-                        "\"Clean up with Claude\" is on: the text of each dictation goes to Anthropic \
-                         through the person's Claude Code (model {}), under their Claude account; \
-                         offline or at the plan's limit, the Mac cleans up.",
-                        match self.text("dictation_cleanup_cli_model").as_str() {
-                            "" => "Sonnet".to_string(),
-                            m => m.to_string(),
-                        }
-                    )
+                let mut d = if cli_cleanup {
+                    if cli_is_copilot {
+                        format!(
+                            "\"Clean up with GitHub Copilot\" is on: the text of each dictation goes to GitHub \
+                             through the person's GitHub Copilot CLI (model {}), under their GitHub Copilot account; \
+                             offline or at the plan's limit, the Mac cleans up.",
+                            match self.text("dictation_cleanup_cli_model").as_str() {
+                                "" => "default".to_string(),
+                                m => m.to_string(),
+                            }
+                        )
+                    } else {
+                        format!(
+                            "\"Clean up with Claude\" is on: the text of each dictation goes to Anthropic \
+                             through the person's Claude Code (model {}), under their Claude account; \
+                             offline or at the plan's limit, the Mac cleans up.",
+                            match self.text("dictation_cleanup_cli_model").as_str() {
+                                "" => "Sonnet".to_string(),
+                                m => m.to_string(),
+                            }
+                        )
+                    }
                 } else if self.on("dictation_cleanup_enabled") {
                     concat!("Dictations are cleaned up by the built-in model on ", this_computer!(), "; nothing leaves.").into()
                 } else {
@@ -1308,31 +1326,45 @@ impl<'a> Live<'a> {
                 }
                 d
             },
-            goes_to: if claude_cleanup {
-                "Anthropic, under the person's Claude account".into()
+            goes_to: if cli_cleanup {
+                if cli_is_copilot {
+                    "GitHub, under the person's GitHub Copilot account".into()
+                } else {
+                    "Anthropic, under the person's Claude account".into()
+                }
             } else if pp && !pp_local {
                 format!("the cleanup provider {pp_provider:?}")
             } else {
                 "nowhere".into()
             },
-            setting: "dictation_cleanup_cli, post_process_enabled",
+            setting: "dictation_cleanup_cli, dictation_cleanup_cli_provider, post_process_enabled",
             section: Some("Cloud language model"),
         });
         if self.on("writing_beta") {
-            let claude = self.on("writing_beta_claude");
+            let cli_writing = self.on("writing_beta_claude");
             v.push(Flow {
                 id: "writing_mode",
                 name: "Writing mode (beta)",
-                on: claude,
-                detail: if claude {
-                    "With Claude Code: the spoken instruction, the text of the window in front and \
-                     the meeting passages it found go to Anthropic under the person's Claude account."
-                        .into()
+                on: cli_writing,
+                detail: if cli_writing {
+                    if cli_is_copilot {
+                        "With GitHub Copilot: the spoken instruction, the text of the window in front and \
+                         the meeting passages it found go to GitHub under the person's GitHub Copilot account."
+                            .into()
+                    } else {
+                        "With Claude Code: the spoken instruction, the text of the window in front and \
+                         the meeting passages it found go to Anthropic under the person's Claude account."
+                            .into()
+                    }
                 } else {
                     "With the built-in model; nothing leaves.".into()
                 },
-                goes_to: if claude {
-                    "Anthropic, under the person's Claude account".into()
+                goes_to: if cli_writing {
+                    if cli_is_copilot {
+                        "GitHub, under the person's GitHub Copilot account".into()
+                    } else {
+                        "Anthropic, under the person's Claude account".into()
+                    }
                 } else {
                     "nowhere".into()
                 },

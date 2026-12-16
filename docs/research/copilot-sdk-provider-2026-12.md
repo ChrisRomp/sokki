@@ -40,3 +40,20 @@ Process hygiene check: `Client::stop()` followed by `child.kill()` / `child.wait
 - **Account score:** Unmeasured on the R16 benchmark yet, so `NOTE_SCORES["copilot_cli|"]` stays unset and the UI displays `Measuring` (`notesPaths.measuring`).
 - **One-click setup & sign-in:** Uses GitHub's official installer (`curl -fsSL https://gh.io/copilot-install | bash` on macOS/Linux with `~/.local/bin` on `PATH` and `stdin` closed; `winget install --id GitHub.Copilot --accept-source-agreements --accept-package-agreements` on Windows) and `copilot login` (browser web-flow into the system credential store).
 - **Attribution:** `sends_to("copilot_cli")` returns `"GitHub"`; transcripts go to GitHub under the user's Copilot account, with automatic fallback to the local built-in model and a `CliLimitReached` / failure notice if Copilot hits a quota or rate limit.
+
+## Tier 1 parity: Warm dictation cleanup, Writing Mode, and Workflows Agent
+
+PR 2 brings GitHub Copilot to full parity with Claude Code across Sokki's interactive and agent surfaces:
+
+- **Warm persistent Copilot SDK server (`sokki_copilot::WarmClient`, `DEFAULT_IDLE_TTL = 120s`):**
+  - Keeps one `copilot --server --stdio` subprocess alive per `(binary, model)` inside `sokki_engine::cleanup::Engine`, shared between live dictation cleanup (`StepModel::Copilot`) and Writing Mode Beta (`writing::begin` -> `warm_cli_for_writing`, `writing::draft` -> `ask_cli_for_writing`).
+  - Each turn opens a fresh, isolated `ClientMode::Empty` session (zero tools, `deny_all` permission handler, empty ephemeral config dir), so parallel live paragraphs (`clean_many`, `parallel() == true`) run concurrently without leaking context between paragraphs or dictations.
+  - Reaps the subprocess after 120 s of inactivity (and immediately on `Engine::stop_copilot()`, provider switch, model change, or `Drop`), with singleflight startup and one-shot dead-server recovery.
+- **Provider selection for Dictation Cleanup & Writing Mode (`dictation_cleanup_cli_provider`):**
+  - Values: `""` (auto: prefers Copilot when `meetings.llm_provider == "copilot_cli"`, else Claude Code, else Copilot), `"claude_cli"`, or `"copilot_cli"`.
+  - When both Claude Code and GitHub Copilot are signed in, Settings › Dictation shows a provider selector alongside the switch and updates the privacy disclosure (`Anthropic` vs `GitHub`). Intel Macs without Gemma also support GitHub Copilot for dictation cleanup during onboarding.
+- **Workflows Agent Mode (`--agent copilot`, `sokki_copilot::run_agent`, `meetings.tasks_flags_copilot`):**
+  - Uses `ClientMode::CodingAgent` with `WorkingDirectoryTrust::Session` anchored to the meeting/workflow folder and structured `response_schema` output (`Workflows` tasks JSON).
+  - Default flags (`default_agent_flags(CliKind::Copilot, ...)`) grant workspace file writes and read-only `sokki` subcommands (`search`, `get`, `meetings`, `tasks`, `decisions`, `people`) while denying URL/web fetches (`--deny-tool url`).
+  - `AgentPermissionHandler` enforces `--allow-tool`, `--deny-tool`, and `--allow-all-tools` fail-closed at the SDK `PermissionHandler` boundary (validating workspace paths against canonicalized `cwd` and rejecting shell control operators/subshells in allowlisted commands).
+  - `workflows_install_skill` also installs Sokki's workflow skill under `~/.copilot/skills/sokki-workflow/`.

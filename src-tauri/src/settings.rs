@@ -636,8 +636,15 @@ pub struct AppSettings {
     /// 3.12.2026: "aufbereiten möglich wenn man CLI hinterlegt").
     #[serde(default)]
     pub dictation_cleanup_cli: bool,
-    /// Claude's model for the dictation cleanup: "sonnet" or "haiku".
-    /// Empty: `dictation_cleanup::DEFAULT_CLI_MODEL`.
+    /// Which signed-in CLI cleans dictations when `dictation_cleanup_cli` is
+    /// on: `"claude_cli"`, `"copilot_cli"`, or `""` (auto: follows
+    /// `meetings.llm_provider` when it is Claude or Copilot, else whichever is
+    /// installed, preferring Claude).
+    #[serde(default)]
+    pub dictation_cleanup_cli_provider: String,
+    /// Model for CLI dictation cleanup: for Claude `"sonnet"` or `"haiku"`
+    /// (empty: `dictation_cleanup::DEFAULT_CLI_MODEL`); for GitHub Copilot any
+    /// available Copilot model ID (empty: Copilot's default).
     #[serde(default)]
     pub dictation_cleanup_cli_model: String,
     /// Fix typos as you type, in the apps where macOS doesn't (Chrome, Slack,
@@ -816,6 +823,10 @@ pub struct MeetingSettings {
     /// The same for Codex: its `--sandbox` and `-c` flags. Empty: Sokki's.
     #[serde(default)]
     pub tasks_flags_codex: String,
+    /// The same for GitHub Copilot: its `--allow-tools`, `--workspace-only`,
+    /// `--deny-urls`, and `--allow-commands` policy flags. Empty: Sokki's.
+    #[serde(default)]
+    pub tasks_flags_copilot: String,
     /// The prompt of the coach's page "Diese Woche" (every Monday, from
     /// the last seven days). Empty: Sokki's own prompt
     /// (`sokki_engine::profile::DEFAULT_WEEK_PROMPT`: the week in numbers
@@ -1098,6 +1109,7 @@ impl Default for MeetingSettings {
             tasks_prompt_at_ms: 0,
             tasks_flags_claude: String::new(),
             tasks_flags_codex: String::new(),
+            tasks_flags_copilot: String::new(),
             coach_week_prompt: String::new(),
             coach_week_prompt_by: String::new(),
             coach_week_prompt_at_ms: 0,
@@ -1872,6 +1884,7 @@ pub fn get_default_settings() -> AppSettings {
         filler_word_removal_enabled: default_filler_word_removal_enabled(),
         dictation_cleanup_enabled: default_dictation_cleanup_enabled(),
         dictation_cleanup_cli: false,
+        dictation_cleanup_cli_provider: String::new(),
         dictation_cleanup_cli_model: String::new(),
         autocorrect_enabled: true,
         autocorrect_add_words: true,

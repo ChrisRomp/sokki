@@ -6,8 +6,10 @@
 //! system-prompt replacement (`mode: "replace"`), and provider-native
 //! `response_schema` structured output when requested.
 
+pub mod agent;
 pub mod error;
 pub mod transport;
+pub mod warm;
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -18,10 +20,12 @@ use copilot_sdk::{Client, CreateSessionOptions, MessageOptions, SystemMessageCon
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use agent::{default_agent_flags, AgentOptions, AgentPolicy};
 pub use error::{CopilotError, FailureKind};
+pub use warm::{WarmClient, DEFAULT_IDLE_TTL};
 
 /// Startup handshake timeout for spawning the local `copilot` stdio server.
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Timeout for lightweight metadata RPCs (`auth.getStatus`, `models.list`, `account.getQuota`).
 const META_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -114,6 +118,13 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, CopilotError> {
 pub fn run(req: &Request<'_>) -> Result<Answer, CopilotError> {
     let rt = runtime()?;
     rt.block_on(run_async(req))
+}
+
+/// Execute a workspace-scoped Workflows agent turn against the user's `copilot`
+/// CLI (`ClientMode::CodingAgent`) with explicit permission-handler enforcement.
+pub fn run_agent(req: &Request<'_>, agent: &AgentOptions<'_>) -> Result<Answer, CopilotError> {
+    let rt = runtime()?;
+    rt.block_on(agent::run_agent_async(req, agent))
 }
 
 /// Check zero-token authentication status via `auth.getStatus`.

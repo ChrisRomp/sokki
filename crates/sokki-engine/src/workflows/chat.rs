@@ -93,7 +93,7 @@ Rules:\n\
 - Add exactly one new hook per request, or change the one you added earlier in this conversation. Never change or remove other hooks, and never the hook named {TASKS_HOOK}.\n\
 - Write the new hook with `enabled = false`. The person switches it on in Sokki.\n\
 - Files only in the current folder. Scripts honour SOKKI_HOOK_TEST=1: do everything except the real step (no mail, no post, no upload), and print what they would do.\n\
-- A step that needs a language model: `claude -p` or `codex exec` (the person's {agent}, data goes to its maker) or `sokki ask` (local, nothing leaves the Mac). Say which in data_to.\n\
+- A step that needs a language model: `claude -p`, `codex exec`, or `copilot` (the person's {agent}, data goes to its maker) or `sokki ask` (local, nothing leaves the Mac). Say which in data_to.\n\
 - Logins and keys: never ask for them in the chat and never write them into files. If a service needs one, read it from an environment variable or the macOS keychain (`security find-generic-password`) and say in the reply which one the person has to set.\n\
 - Test it with `sokki hooks test NAME` and fix what fails. Run nothing else that sends data.\n\
 - If the request is unclear, ask one short question instead (workflow.name empty).\n\

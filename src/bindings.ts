@@ -1926,12 +1926,23 @@ async changeDictationCleanupCliSetting(enabled: boolean) : Promise<Result<null, 
 }
 },
 /**
- * Claude's model for the dictation cleanup: "sonnet" or "haiku" ("" for
- * [`DEFAULT_CLI_MODEL`]).
+ * Claude's or Copilot's model for the dictation cleanup ("" for default).
  */
 async changeDictationCleanupCliModelSetting(model: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_dictation_cleanup_cli_model_setting", { model }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Which CLI provider cleans dictations when `dictation_cleanup_cli` is on:
+ * "claude_cli", "copilot_cli", or "" (auto).
+ */
+async changeDictationCleanupCliProviderSetting(provider: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_dictation_cleanup_cli_provider_setting", { provider }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3303,11 +3314,11 @@ export type TasksDefaults = {
 /**
  * Sokki's prompt for the app language.
  */
-prompt: string; flags_claude: string; flags_codex: string; 
+prompt: string; flags_claude: string; flags_codex: string; flags_copilot: string; 
 /**
  * The model each agent runs with ("sonnet", "" = the CLI's own).
  */
-model_claude: string; model_codex: string }
+model_claude: string; model_codex: string; model_copilot: string }
 export type TasksRow = { on: boolean; agent: string; last_status: string | null; last_at: number | null }
 export type WaitingItem = { meeting_id: string; meeting_title: string; item_id: string; kind: string; task: string; title: string; summary: string; to: string[]; subject: string; body: string; file_path: string | null; agent: string; at: string }
 export type WorkflowCard = { name: string; title: string; when: string; then: string; data_to: string[]; tested: boolean; test_summary: string; on: string }
@@ -3527,10 +3538,15 @@ dictation_cleanup_enabled?: boolean;
  */
 dictation_cleanup_cli?: boolean; 
 /**
- * Claude's model for the dictation cleanup: "sonnet" or "haiku".
- * Empty: `dictation_cleanup::DEFAULT_CLI_MODEL`.
+ * Claude's or Copilot's model for the dictation cleanup.
+ * Empty: provider default.
  */
 dictation_cleanup_cli_model?: string; 
+/**
+ * Which CLI provider cleans dictations when `dictation_cleanup_cli` is on:
+ * "claude_cli", "copilot_cli", or "" (auto).
+ */
+dictation_cleanup_cli_provider?: string; 
 /**
  * Fix typos as you type, in the apps where macOS doesn't (Chrome, Slack,
  * Claude …), with the phone keyboard's model (`autocorrect`). Backspace
@@ -4358,6 +4374,12 @@ tasks_flags_claude?: string;
  * The same for Codex: its `--sandbox` and `-c` flags. Empty: Sokki's.
  */
 tasks_flags_codex?: string; 
+/**
+ * The same for GitHub Copilot CLI (via the Copilot SDK): tool/shell
+ * permission flags enforced in Sokki's SDK permission handler. Empty:
+ * Sokki's.
+ */
+tasks_flags_copilot?: string; 
 /**
  * The prompt of the coach's page "Diese Woche" (every Monday, from
  * the last seven days). Empty: Sokki's own prompt

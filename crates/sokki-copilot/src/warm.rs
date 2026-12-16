@@ -1,0 +1,751 @@
+//! Warm persistent Copilot stdio client for low-latency dictation cleanup and
+//! writing mode.
+//!
+//! Spawning `copilot --server --stdio` and completing the protocol handshake
+//! takes ~0.5–1.0 s cold, whereas creating a fresh `ClientMode::Empty` session
+//! on an already-running server takes ~30 ms. [`WarmClient`] keeps one
+//! isolated server process alive across requests until `idle_ttl` elapses or
+//! the handle is dropped/closed:
+//!
+//! - Every [`WarmClient::ask`] call opens a fresh `ClientMode::Empty` session
+//!   (zero tools, no config discovery, no MCP servers) and disconnects it when
+//!   the turn completes, so no dictation step ever sees another step's text.
+//! - Multiple concurrent [`WarmClient::ask`] calls (such as parallel final-step
+//!   dictation chunks) share the single warm server process concurrently.
+//! - [`WarmClient::prime`] starts the server in the background without blocking
+//!   the caller; an overlapping `ask` coalesces onto the in-flight startup.
+//! - If a previously-warm server died while idle, `ask` evicts the dead
+//!   process and retries session creation once on a fresh server.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+
+use copilot_sdk::session_events::AssistantMessageData;
+use copilot_sdk::{Client, CreateSessionOptions, MessageOptions, SystemMessageConfig};
+use serde::Deserialize;
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::error::{self, CopilotError, FailureKind};
+use crate::transport::{self, ChildGuard};
+use crate::{Answer, STARTUP_TIMEOUT};
+
+/// Default idle lifetime before a warm server shuts down automatically
+/// (matches `src-tauri/src/dictation_cleanup.rs`'s 2-minute `IDLE`).
+pub const DEFAULT_IDLE_TTL: Duration = Duration::from_secs(120);
+
+const MIN_REAPER_POLL: Duration = Duration::from_millis(50);
+const MAX_REAPER_POLL: Duration = Duration::from_secs(15);
+
+/// A warm persistent `copilot --server --stdio` process shared across
+/// independent single-turn sessions.
+pub struct WarmClient {
+    inner: Arc<WarmInner>,
+}
+
+struct WarmInner {
+    binary: PathBuf,
+    model: String,
+    env_path: Option<String>,
+    idle_ttl: Duration,
+    closed: AtomicBool,
+    state: AsyncMutex<Option<Arc<LiveClient>>>,
+    reaper_running: AtomicBool,
+}
+
+struct LiveClient {
+    client: Client,
+    guard: AsyncMutex<Option<ChildGuard>>,
+    work_dir: PathBuf,
+    config_dir: PathBuf,
+    active: AtomicUsize,
+    retiring: AtomicBool,
+    last_used: StdMutex<Instant>,
+}
+
+impl LiveClient {
+    fn touch(&self) {
+        if let Ok(mut ts) = self.last_used.lock() {
+            *ts = Instant::now();
+        }
+    }
+
+    fn idle_elapsed(&self) -> Duration {
+        self.last_used
+            .lock()
+            .map(|ts| ts.elapsed())
+            .unwrap_or_default()
+    }
+
+    async fn stderr_summary(&self) -> String {
+        let guard = self.guard.lock().await;
+        guard
+            .as_ref()
+            .map(ChildGuard::stderr_summary)
+            .unwrap_or_default()
+    }
+
+    async fn shutdown(&self) {
+        let guard = self.guard.lock().await.take();
+        if let Some(guard) = guard {
+            guard.shutdown(self.client.clone()).await;
+        }
+    }
+}
+
+struct ActiveGuard {
+    live: Arc<LiveClient>,
+}
+
+impl ActiveGuard {
+    fn acquire_locked(live: &Arc<LiveClient>) -> Self {
+        live.active.fetch_add(1, Ordering::AcqRel);
+        live.touch();
+        Self {
+            live: Arc::clone(live),
+        }
+    }
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.live.touch();
+        let prev = self.live.active.fetch_sub(1, Ordering::AcqRel);
+        if prev == 1 && self.live.retiring.load(Ordering::Acquire) {
+            let live = Arc::clone(&self.live);
+            if let Ok(rt) = crate::runtime() {
+                rt.spawn(async move {
+                    live.shutdown().await;
+                });
+            }
+        }
+    }
+}
+
+impl WarmClient {
+    /// Create a warm client handle for `binary` and `model`. Does not spawn
+    /// the subprocess until [`prime`](Self::prime) or [`ask`](Self::ask) is
+    /// called.
+    pub fn new(
+        binary: impl Into<PathBuf>,
+        model: impl Into<String>,
+        env_path: Option<String>,
+        idle_ttl: Duration,
+    ) -> Self {
+        Self {
+            inner: Arc::new(WarmInner {
+                binary: binary.into(),
+                model: model.into(),
+                env_path,
+                idle_ttl: if idle_ttl.is_zero() {
+                    DEFAULT_IDLE_TTL
+                } else {
+                    idle_ttl
+                },
+                closed: AtomicBool::new(false),
+                state: AsyncMutex::new(None),
+                reaper_running: AtomicBool::new(false),
+            }),
+        }
+    }
+
+    /// Start the `copilot --server --stdio` subprocess in the background if it
+    /// is not already running. Non-blocking and idempotent.
+    pub fn prime(&self) {
+        if self.inner.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(rt) = crate::runtime() else {
+            return;
+        };
+        let inner = Arc::clone(&self.inner);
+        rt.spawn(async move {
+            let mut slot = inner.state.lock().await;
+            if inner.closed.load(Ordering::Acquire) {
+                return;
+            }
+            if let Some(live) = slot.as_ref() {
+                live.touch();
+                return;
+            }
+            match spawn_live(&inner, STARTUP_TIMEOUT).await {
+                Ok(live) => {
+                    if inner.closed.load(Ordering::Acquire) {
+                        drop(slot);
+                        live.shutdown().await;
+                        return;
+                    }
+                    *slot = Some(live);
+                    drop(slot);
+                    ensure_reaper(inner);
+                }
+                Err(e) => {
+                    log::debug!("copilot warm prime failed: {e}");
+                }
+            }
+        });
+    }
+
+    /// Run a single isolated turn on the warm server (spawning on demand if
+    /// cold) and return the assistant's trimmed response.
+    ///
+    /// Never retains conversation history across calls: every call creates a
+    /// fresh `ClientMode::Empty` session and disconnects it before returning.
+    pub fn ask(
+        &self,
+        system: &str,
+        prompt: &str,
+        timeout: Duration,
+    ) -> Result<Answer, CopilotError> {
+        let rt = crate::runtime()?;
+        let inner = Arc::clone(&self.inner);
+        rt.block_on(ask_async(inner, system, prompt, timeout))
+    }
+
+    /// Shut down any warm server subprocess and prevent future spawns.
+    /// Blocks until the idle subprocess has exited and its scratch directory
+    /// has been removed.
+    pub fn close(&self) {
+        self.inner.closed.store(true, Ordering::Release);
+        let Ok(rt) = crate::runtime() else {
+            return;
+        };
+        let inner = Arc::clone(&self.inner);
+        rt.block_on(async move {
+            let live = inner.state.lock().await.take();
+            if let Some(live) = live {
+                retire_live(live).await;
+            }
+        });
+    }
+
+    /// Path to the configured `copilot` binary.
+    pub fn binary(&self) -> &Path {
+        &self.inner.binary
+    }
+
+    /// Configured model name (empty or `"auto"` = Copilot Auto).
+    pub fn model(&self) -> &str {
+        &self.inner.model
+    }
+}
+
+impl Drop for WarmClient {
+    fn drop(&mut self) {
+        self.inner.closed.store(true, Ordering::Release);
+        let inner = Arc::clone(&self.inner);
+        if let Ok(rt) = crate::runtime() {
+            rt.spawn(async move {
+                let live = inner.state.lock().await.take();
+                if let Some(live) = live {
+                    retire_live(live).await;
+                }
+            });
+        }
+    }
+}
+
+async fn retire_live(live: Arc<LiveClient>) {
+    live.retiring.store(true, Ordering::Release);
+    if live.active.load(Ordering::Acquire) == 0 {
+        live.shutdown().await;
+    }
+}
+
+async fn spawn_live(
+    inner: &WarmInner,
+    startup_timeout: Duration,
+) -> Result<Arc<LiveClient>, CopilotError> {
+    let (client, guard, work_dir, config_dir) = transport::spawn_client(
+        &inner.binary,
+        false,
+        startup_timeout,
+        inner.env_path.as_deref(),
+    )
+    .await?;
+    Ok(Arc::new(LiveClient {
+        client,
+        guard: AsyncMutex::new(Some(guard)),
+        work_dir,
+        config_dir,
+        active: AtomicUsize::new(0),
+        retiring: AtomicBool::new(false),
+        last_used: StdMutex::new(Instant::now()),
+    }))
+}
+
+fn ensure_reaper(inner: Arc<WarmInner>) {
+    if inner
+        .reaper_running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let Ok(rt) = crate::runtime() else {
+        inner.reaper_running.store(false, Ordering::Release);
+        return;
+    };
+    rt.spawn(async move {
+        let poll = (inner.idle_ttl / 2).clamp(MIN_REAPER_POLL, MAX_REAPER_POLL);
+        loop {
+            tokio::time::sleep(poll).await;
+            let mut slot = inner.state.lock().await;
+            if inner.closed.load(Ordering::Acquire) {
+                let live = slot.take();
+                inner.reaper_running.store(false, Ordering::Release);
+                drop(slot);
+                if let Some(live) = live {
+                    retire_live(live).await;
+                }
+                return;
+            }
+            let Some(live) = slot.as_ref() else {
+                inner.reaper_running.store(false, Ordering::Release);
+                return;
+            };
+            if live.active.load(Ordering::Acquire) == 0 && live.idle_elapsed() >= inner.idle_ttl {
+                let stale = slot.take();
+                inner.reaper_running.store(false, Ordering::Release);
+                drop(slot);
+                if let Some(stale) = stale {
+                    log::debug!("copilot warm server idle timeout; shutting down");
+                    retire_live(stale).await;
+                }
+                return;
+            }
+        }
+    });
+}
+
+async fn acquire_live(
+    inner: &Arc<WarmInner>,
+    deadline: Instant,
+) -> Result<(ActiveGuard, bool), CopilotError> {
+    let remaining = remaining_or_timeout(deadline, "timed out waiting for warm copilot server")?;
+    let mut slot = tokio::time::timeout(remaining, inner.state.lock())
+        .await
+        .map_err(|_| {
+            CopilotError::new(
+                FailureKind::Timeout,
+                "timed out waiting for warm copilot server",
+            )
+        })?;
+
+    if inner.closed.load(Ordering::Acquire) {
+        return Err(CopilotError::new(
+            FailureKind::Failed,
+            "warm copilot client is closed",
+        ));
+    }
+
+    if let Some(live) = slot.as_ref() {
+        return Ok((ActiveGuard::acquire_locked(live), true));
+    }
+
+    let startup_budget =
+        remaining_or_timeout(deadline, "copilot server startup timed out")?.min(STARTUP_TIMEOUT);
+    let live = spawn_live(inner, startup_budget).await?;
+    if inner.closed.load(Ordering::Acquire) {
+        drop(slot);
+        live.shutdown().await;
+        return Err(CopilotError::new(
+            FailureKind::Failed,
+            "warm copilot client is closed",
+        ));
+    }
+    let guard = ActiveGuard::acquire_locked(&live);
+    *slot = Some(live);
+    drop(slot);
+    ensure_reaper(Arc::clone(inner));
+    Ok((guard, false))
+}
+
+async fn evict_if_same(inner: &Arc<WarmInner>, dead: &Arc<LiveClient>) {
+    let removed = {
+        let mut slot = inner.state.lock().await;
+        if slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, dead)) {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    if let Some(removed) = removed {
+        retire_live(removed).await;
+    }
+}
+
+async fn ask_async(
+    inner: Arc<WarmInner>,
+    system: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<Answer, CopilotError> {
+    let started = Instant::now();
+    let deadline = started + timeout;
+
+    let mut retried_after_dead = false;
+    loop {
+        let (active, was_warm) = acquire_live(&inner, deadline).await?;
+        let live = Arc::clone(&active.live);
+
+        let mut opts = CreateSessionOptions::default();
+        opts.working_directory = Some(live.work_dir.clone());
+        opts.config_directory = Some(live.config_dir.clone());
+        opts.enable_config_discovery = Some(false);
+        opts.mcp.servers = Some(Default::default());
+        opts.tools = opts.tools.with_available_tools(Vec::<String>::new());
+
+        let requested_model = inner.model.trim();
+        if !requested_model.is_empty() && !requested_model.eq_ignore_ascii_case("auto") {
+            opts.model = Some(requested_model.to_string());
+        }
+        if !system.is_empty() {
+            opts.system_message = Some(
+                SystemMessageConfig::new()
+                    .with_mode("replace")
+                    .with_content(system),
+            );
+        }
+
+        let session_budget =
+            remaining_or_timeout(deadline, "session creation timed out")?.min(STARTUP_TIMEOUT);
+        let session =
+            match tokio::time::timeout(session_budget, live.client.create_session(opts)).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => {
+                    let stderr = live.stderr_summary().await;
+                    let err = error::classify_error(&e.to_string(), &stderr);
+                    drop(active);
+                    if was_warm && !retried_after_dead && err.failure == FailureKind::Failed {
+                        evict_if_same(&inner, &live).await;
+                        retried_after_dead = true;
+                        continue;
+                    }
+                    if err.failure == FailureKind::Failed {
+                        evict_if_same(&inner, &live).await;
+                    }
+                    return Err(err);
+                }
+                Err(_) => {
+                    drop(active);
+                    evict_if_same(&inner, &live).await;
+                    return Err(CopilotError::new(
+                        FailureKind::Timeout,
+                        "session creation timed out",
+                    ));
+                }
+            };
+
+        let send_budget = remaining_or_timeout(deadline, "Copilot request timed out")?;
+        let mut msg = MessageOptions::new(prompt);
+        msg.wait_timeout = Some(send_budget);
+
+        let send_res = tokio::time::timeout(
+            send_budget + Duration::from_secs(1),
+            session.send_and_wait(msg),
+        )
+        .await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), session.disconnect()).await;
+
+        let event = match send_res {
+            Ok(Ok(Some(ev))) => ev,
+            Ok(Ok(None)) => {
+                return Err(CopilotError::new(
+                    FailureKind::Failed,
+                    "Copilot session ended without an assistant response",
+                ));
+            }
+            Ok(Err(e)) => {
+                let stderr = live.stderr_summary().await;
+                let err = error::classify_error(&e.to_string(), &stderr);
+                drop(active);
+                if err.failure == FailureKind::Failed {
+                    evict_if_same(&inner, &live).await;
+                }
+                return Err(err);
+            }
+            Err(_) => {
+                drop(active);
+                return Err(CopilotError::new(
+                    FailureKind::Timeout,
+                    "Copilot request timed out",
+                ));
+            }
+        };
+
+        let data = AssistantMessageData::deserialize(&event.data).map_err(|e| {
+            CopilotError::new(
+                FailureKind::Failed,
+                format!("failed to decode assistant message: {e}"),
+            )
+        })?;
+
+        let text = data.content.trim().to_string();
+        if text.is_empty() {
+            return Err(CopilotError::new(
+                FailureKind::Failed,
+                "Copilot returned an empty response",
+            ));
+        }
+
+        let model = data
+            .model
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| {
+                if requested_model.is_empty() {
+                    "auto".to_string()
+                } else {
+                    requested_model.to_string()
+                }
+            });
+
+        return Ok(Answer {
+            text,
+            model,
+            elapsed: started.elapsed(),
+        });
+    }
+}
+
+fn remaining_or_timeout(deadline: Instant, msg: &str) -> Result<Duration, CopilotError> {
+    let now = Instant::now();
+    if now >= deadline {
+        Err(CopilotError::new(FailureKind::Timeout, msg))
+    } else {
+        Ok(deadline.duration_since(now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn write_mock_warm_server(
+        dir: &Path,
+        spawn_log: &Path,
+        fail_after_creates: Option<usize>,
+    ) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let script = dir.join("mock-warm-copilot");
+        let fail_py = match fail_after_creates {
+            Some(n) => format!("{n}"),
+            None => "None".to_string(),
+        };
+        let body = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys
+
+with open({spawn_log:?}, "a", encoding="utf-8") as f:
+    f.write(f"{{os.getpid()}}\n")
+
+def send(obj):
+    data = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(data)}}\r\n\r\n".encode("ascii") + data)
+    sys.stdout.buffer.flush()
+
+def read_msg():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        if b":" in line:
+            k, v = line.decode("ascii").split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    if n <= 0:
+        return None
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+creates = 0
+fail_after = {fail_py}
+sessions = {{}}
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    mid = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 1, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        creates += 1
+        if fail_after is not None and creates > fail_after:
+            sys.exit(1)
+        sid = params.get("sessionId") or f"sess-{{os.getpid()}}-{{creates}}"
+        sessions[sid] = params.get("model") or "auto"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        sid = params.get("sessionId")
+        prompt = params.get("prompt", "")
+        model = sessions.get(sid, "auto")
+        send({{
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {{
+                "aborted": False,
+                "messageId": f"m-{{creates}}",
+                "response": {{
+                    "id": f"e1-{{creates}}",
+                    "timestamp": "2026-12-16T00:00:00Z",
+                    "type": "assistant.message",
+                    "data": {{
+                        "messageId": f"m-{{creates}}",
+                        "content": f"cleaned:{{os.getpid()}}:{{prompt}}",
+                        "model": model,
+                    }},
+                }},
+            }},
+        }})
+    elif method in ("session.disconnect", "session.detach", "session.destroy"):
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"success": True}}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            spawn_log = spawn_log.to_string_lossy().as_ref(),
+            fail_py = fail_py,
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reuses_single_warm_process_across_serial_and_concurrent_asks() {
+        let dir =
+            std::env::temp_dir().join(format!("sokki-copilot-warm-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawn_log = dir.join("spawns.log");
+        let bin = write_mock_warm_server(&dir, &spawn_log, None);
+
+        let warm = Arc::new(WarmClient::new(
+            &bin,
+            "gpt-4.1",
+            None,
+            Duration::from_secs(30),
+        ));
+        warm.prime();
+
+        let a1 = warm
+            .ask("system", "first chunk", Duration::from_secs(10))
+            .expect("first ask");
+        assert!(a1.text.ends_with(":first chunk"), "got: {}", a1.text);
+        assert_eq!(a1.model, "gpt-4.1");
+
+        // Concurrent asks share the same warm process without spawning another.
+        let handles: Vec<_> = (0..4)
+            .map(|i| {
+                let w = Arc::clone(&warm);
+                std::thread::spawn(move || {
+                    w.ask("system", &format!("part-{i}"), Duration::from_secs(10))
+                        .expect("concurrent ask")
+                })
+            })
+            .collect();
+        for (i, h) in handles.into_iter().enumerate() {
+            let ans = h.join().unwrap();
+            assert!(
+                ans.text.ends_with(&format!(":part-{i}")),
+                "unexpected reply: {}",
+                ans.text
+            );
+        }
+
+        warm.close();
+        let spawns: Vec<String> = std::fs::read_to_string(&spawn_log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            spawns.len(),
+            1,
+            "expected exactly 1 copilot process for prime + 5 asks, got {spawns:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_reaper_shuts_down_server_and_respawns_on_next_ask() {
+        let dir =
+            std::env::temp_dir().join(format!("sokki-copilot-warm-idle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawn_log = dir.join("spawns.log");
+        let bin = write_mock_warm_server(&dir, &spawn_log, None);
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_millis(150));
+        let a1 = warm
+            .ask("sys", "before-idle", Duration::from_secs(10))
+            .expect("before idle");
+        assert!(a1.text.ends_with(":before-idle"));
+
+        // Wait past idle_ttl + reaper poll interval.
+        std::thread::sleep(Duration::from_millis(350));
+
+        let a2 = warm
+            .ask("sys", "after-idle", Duration::from_secs(10))
+            .expect("after idle");
+        assert!(a2.text.ends_with(":after-idle"));
+        warm.close();
+
+        let spawns: Vec<String> = std::fs::read_to_string(&spawn_log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            spawns.len(),
+            2,
+            "expected idle reaper to shut down and next ask to respawn; spawns={spawns:?}"
+        );
+        assert_ne!(spawns[0], spawns[1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovers_once_when_warm_server_dies_between_turns() {
+        let dir =
+            std::env::temp_dir().join(format!("sokki-copilot-warm-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawn_log = dir.join("spawns.log");
+        // Exit on the 2nd session.create so the warm server dies right when the 2nd ask arrives.
+        let bin = write_mock_warm_server(&dir, &spawn_log, Some(1));
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+        let a1 = warm
+            .ask("sys", "turn-1", Duration::from_secs(10))
+            .expect("turn 1");
+        assert!(a1.text.ends_with(":turn-1"));
+
+        let a2 = warm
+            .ask("sys", "turn-2", Duration::from_secs(10))
+            .expect("turn 2 should auto-recover on fresh warm process");
+        assert!(a2.text.ends_with(":turn-2"));
+        warm.close();
+
+        let spawns: Vec<String> = std::fs::read_to_string(&spawn_log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(spawns.len(), 2, "expected respawn after crash: {spawns:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

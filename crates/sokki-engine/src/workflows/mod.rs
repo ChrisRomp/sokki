@@ -40,6 +40,7 @@ pub fn tasks_run(kind: CliKind) -> String {
         "\"$SOKKI_BIN\" workflow tasks --agent {}",
         match kind {
             CliKind::Codex => "codex",
+            CliKind::Copilot => "copilot",
             _ => "claude",
         }
     )
@@ -49,6 +50,8 @@ pub fn tasks_run(kind: CliKind) -> String {
 pub fn tasks_agent(run: &str) -> CliKind {
     if run.contains("--agent codex") {
         CliKind::Codex
+    } else if run.contains("--agent copilot") {
+        CliKind::Copilot
     } else {
         CliKind::Claude
     }

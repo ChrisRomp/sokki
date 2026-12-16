@@ -247,6 +247,16 @@ test("the tasks gear: the real command and Sokki's prompt, both editable", async
   await expect
     .poll(async () => (await settingsCalls(page)).at(-1)?.tasks_flags_codex)
     .toBe("--sandbox danger-full-access");
+
+  // GitHub Copilot has its own SDK command and permission flags.
+  await details.getByRole("tab", { name: "GitHub Copilot" }).click();
+  await expect(details).toContainText("copilot --server --stdio");
+  await expect(flags).toHaveValue(/--allow-tool write.*--deny-tool url/);
+  await flags.fill("--allow-all-tools");
+  await flags.blur();
+  await expect
+    .poll(async () => (await settingsCalls(page)).at(-1)?.tasks_flags_copilot)
+    .toBe("--allow-all-tools");
 });
 
 test("an own hook's gear shows its hooks.toml entry and how to try it", async ({

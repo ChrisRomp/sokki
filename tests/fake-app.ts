@@ -1714,6 +1714,7 @@ export async function open(page: Page, s: Scenario) {
             agents: [
               { id: "claude", label: "Claude Code", installed: true },
               { id: "codex", label: "Codex", installed: false },
+              { id: "copilot", label: "GitHub Copilot", installed: false },
             ],
             slack_available: true,
             slack_connected: false,
@@ -1725,8 +1726,11 @@ export async function open(page: Page, s: Scenario) {
                 '--tools Read,Edit,Write,Bash --permission-mode dontAsk --allowedTools "Read(./**),Edit(./**),Bash(sokki search:*),Bash(sokki get:*),Bash(sokki meetings:*),Bash(sokki tasks:*),Bash(sokki decisions:*),Bash(sokki people:*)"',
               flags_codex:
                 "--sandbox workspace-write -c 'web_search=\"disabled\"'",
+              flags_copilot:
+                "--allow-tool write --allow-tool 'shell(sokki search:*)' --allow-tool 'shell(sokki get:*)' --allow-tool 'shell(sokki meetings:*)' --allow-tool 'shell(sokki tasks:*)' --allow-tool 'shell(sokki decisions:*)' --allow-tool 'shell(sokki people:*)' --deny-tool url",
               model_claude: "opus",
               model_codex: "",
+              model_copilot: "",
             },
             sokki_bin:
               "/Applications/Sokki.app/Contents/Resources/resources/bin/sokki",
@@ -1934,6 +1938,14 @@ export async function open(page: Page, s: Scenario) {
         },
         change_english_spelling_setting: (a) => {
           (data.settings as any).english_spelling = a.value;
+          return null;
+        },
+        change_dictation_cleanup_cli_setting: (a) => {
+          (data.settings as any).dictation_cleanup_cli = a.enabled;
+          return null;
+        },
+        change_dictation_cleanup_cli_provider_setting: (a) => {
+          (data.settings as any).dictation_cleanup_cli_provider = a.provider;
           return null;
         },
         dictionary_add_typo_fix: (a) => {

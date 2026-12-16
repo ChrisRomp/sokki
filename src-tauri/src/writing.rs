@@ -83,9 +83,12 @@ pub fn on(settings: &AppSettings) -> bool {
 /// background, so both are ready when the person stops speaking.
 pub fn begin(app: &AppHandle) {
     let settings = get_settings(app);
-    if crate::dictation_cleanup::writing_cli(&settings).is_none() {
-        if let Err(why) = crate::dictation_cleanup::warm_for_writing(app) {
-            info!("Writing mode: the built-in model doesn't start now: {why}");
+    match crate::dictation_cleanup::writing_cli(&settings) {
+        Some(cli) => crate::dictation_cleanup::warm_cli_for_writing(&cli),
+        None => {
+            if let Err(why) = crate::dictation_cleanup::warm_for_writing(app) {
+                info!("Writing mode: the built-in model doesn't start now: {why}");
+            }
         }
     }
     sokki_engine::embed::warm();
@@ -131,20 +134,12 @@ pub async fn draft(app: &AppHandle, instruction: &str) -> anyhow::Result<String>
         let user = user_message(&instruction, &screen, &passages, &free, &tone);
         let settings = get_settings(&app2);
         let reply = match crate::dictation_cleanup::writing_cli(&settings) {
-            Some(cli) => {
-                let req = meeting_core::cli_llm::CliRequest {
-                    kind: meeting_core::cli_llm::CliKind::Claude,
-                    binary: &cli.binary,
-                    model: &cli.model,
-                    system: SYSTEM,
-                    prompt: &user,
-                    schema: None,
-                    timeout: Duration::from_secs(90),
-                    background: false,
-                    agent: None,
-                };
-                meeting_core::cli_llm::run(&req).map(|a| a.text)
-            }
+            Some(cli) => crate::dictation_cleanup::ask_cli_for_writing(
+                &cli,
+                SYSTEM,
+                &user,
+                Duration::from_secs(90),
+            ),
             None => {
                 crate::dictation_cleanup::warm_for_writing(&app2)
                     .map_err(|why| anyhow::anyhow!("the built-in model can't run now: {why}"))?;

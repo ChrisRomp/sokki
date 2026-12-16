@@ -1709,6 +1709,10 @@
       "cleanupClaude": "Clean up with Claude",
       "cleanupClaudeDescription": "Through your Claude Code: more accurate than on this Mac, and done in time even when the Mac is busy. Your dictations' text goes to Anthropic for this, under your Claude account. Offline or when your plan's limit is reached, this Mac cleans up.",
       "cleanupClaudeDescriptionNone": "Through your Claude Code. Your dictations' text goes to Anthropic for this, under your Claude account. Offline or when your plan's limit is reached, Sokki pastes what you said as it is.",
+      "cleanupCopilot": "Clean up with GitHub Copilot",
+      "cleanupCopilotDescription": "Through your GitHub Copilot CLI: more accurate than on this Mac, and done in time even when the Mac is busy. Your dictations' text goes to GitHub for this, under your GitHub account. Offline or when your plan's limit is reached, this Mac cleans up.",
+      "cleanupCopilotDescriptionNone": "Through your GitHub Copilot CLI. Your dictations' text goes to GitHub for this, under your GitHub account. Offline or when your plan's limit is reached, Sokki pastes what you said as it is.",
+      "cleanupCliProvider": "CLI for dictation cleanup",
       "nav": {
         "general": "כללי",
         "data": "נתונים ושיתוף",

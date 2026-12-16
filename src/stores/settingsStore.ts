@@ -210,6 +210,8 @@ const settingUpdaters: {
     commands.changeDictationCleanupCliSetting(value as boolean),
   dictation_cleanup_cli_model: (value) =>
     commands.changeDictationCleanupCliModelSetting(value as string),
+  dictation_cleanup_cli_provider: (value) =>
+    commands.changeDictationCleanupCliProviderSetting(value as string),
   autocorrect_enabled: (value) =>
     commands.changeAutocorrectSetting(value as boolean),
   autocorrect_add_words: (value) =>

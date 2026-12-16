@@ -78,3 +78,54 @@ test("Intel Mac: no built-in model, so a failed Claude pastes the dictation as i
   await row.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SHOTS}/settings-intel-de.png` });
 });
+
+const COPILOT = {
+  provider: "copilot_cli",
+  path: "/opt/homebrew/bin/copilot",
+  logged_in: true,
+};
+
+test("with GitHub Copilot signed in, the switch shows GitHub privacy notice and turns it on", async ({
+  page,
+}) => {
+  await open(page, {
+    lang: "de",
+    theme: "dark",
+    section: "settings",
+    extra: { find_llm_clis: [COPILOT] },
+  });
+  const row = page.getByText("Mit GitHub Copilot aufräumen");
+  await expect(row).toBeVisible();
+  await expect(page.getByText(/geht dafür an GitHub/)).toBeVisible();
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SHOTS}/settings-copilot-de.png` });
+  await page
+    .getByRole("checkbox", { name: "Mit GitHub Copilot aufräumen" })
+    .click({ force: true });
+  const saved = await calls(page, "change_dictation_cleanup_cli_setting");
+  expect(saved.at(-1)[1]).toEqual({ enabled: true });
+});
+
+test("with both Claude Code and GitHub Copilot signed in, the provider selector switches copy and persists", async ({
+  page,
+}) => {
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    extra: { find_llm_clis: [CLAUDE, COPILOT] },
+  });
+  const picker = page.getByLabel("CLI for dictation cleanup");
+  await expect(picker).toBeVisible();
+  await expect(picker).toHaveValue("claude_cli");
+  await expect(page.getByText(/goes to Anthropic/)).toBeVisible();
+  await picker.selectOption("copilot_cli");
+  await expect(page.getByText("Clean up with GitHub Copilot")).toBeVisible();
+  await expect(page.getByText(/goes to GitHub/)).toBeVisible();
+  const saved = await calls(
+    page,
+    "change_dictation_cleanup_cli_provider_setting",
+  );
+  expect(saved.at(-1)[1]).toEqual({ provider: "copilot_cli" });
+  await page.screenshot({ path: `${SHOTS}/settings-both-en.png` });
+});

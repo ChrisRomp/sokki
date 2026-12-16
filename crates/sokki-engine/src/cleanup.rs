@@ -903,10 +903,11 @@ impl Model for Chat {
     }
 }
 
-/// Claude Code as the cleanup model: the CLI binary and its model alias
-/// ("sonnet", "haiku"; empty: Claude Code's default).
+/// A signed-in CLI (`claude` or `copilot`) as the cleanup model: the kind,
+/// CLI binary, and model alias/ID (empty: the CLI's default).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliCleanup {
+    pub kind: CliKind,
     pub binary: PathBuf,
     pub model: String,
 }
@@ -1038,10 +1039,64 @@ impl Model for Claude {
     }
 }
 
-/// A step's model: the built-in one's server, or Claude Code.
+/// GitHub Copilot behind [`Model`]: shares a warm `copilot --server --stdio`
+/// process ([`cli_llm::WarmCopilot`]) across steps and across dictations.
+pub struct Copilot {
+    warm: Arc<cli_llm::WarmCopilot>,
+}
+
+impl Copilot {
+    pub fn new(warm: Arc<cli_llm::WarmCopilot>) -> Self {
+        Self { warm }
+    }
+}
+
+impl Model for Copilot {
+    fn clean(&self, system: &str, user: &str) -> Result<String> {
+        let answer = self.warm.ask(system, user, CLI_STEP_TIMEOUT)?;
+        log::info!(
+            "Dictation cleanup step: {:.2} s with {} (GitHub Copilot)",
+            answer.elapsed.as_secs_f64(),
+            if answer.model.is_empty() {
+                "its default model"
+            } else {
+                answer.model.as_str()
+            },
+        );
+        let text = answer.text.trim().to_string();
+        if text.is_empty() {
+            bail!("GitHub Copilot wrote nothing");
+        }
+        Ok(text)
+    }
+
+    fn parallel(&self) -> bool {
+        true
+    }
+
+    fn clean_many(&self, system: &str, users: &[String]) -> Vec<Result<String>> {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = users
+                .iter()
+                .map(|u| scope.spawn(move || self.clean(system, u)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!("a GitHub Copilot request panicked"))
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+/// A step's model: the built-in one's server, Claude Code, or GitHub Copilot.
 enum StepModel {
     Local(Chat),
     Claude(Claude),
+    Copilot(Copilot),
 }
 
 impl StepModel {
@@ -1049,6 +1104,15 @@ impl StepModel {
         match self {
             StepModel::Local(m) => m,
             StepModel::Claude(m) => m,
+            StepModel::Copilot(m) => m,
+        }
+    }
+
+    fn cli_label(&self) -> Option<&'static str> {
+        match self {
+            StepModel::Local(_) => None,
+            StepModel::Claude(_) => Some("Claude Code"),
+            StepModel::Copilot(_) => Some("GitHub Copilot"),
         }
     }
 }
@@ -1060,6 +1124,9 @@ pub struct Engine {
     idle: Duration,
     state: Mutex<EngineState>,
     changed: Condvar,
+    /// Shared warm GitHub Copilot SDK server for dictation cleanup and writing
+    /// mode, keyed by `(binary, model)`.
+    copilot: Mutex<Option<(PathBuf, String, Arc<cli_llm::WarmCopilot>)>>,
 }
 
 #[derive(Default)]
@@ -1082,7 +1149,65 @@ impl Engine {
             idle,
             state: Mutex::new(EngineState::default()),
             changed: Condvar::new(),
+            copilot: Mutex::new(None),
         })
+    }
+
+    /// Returns (and primes in the background) the warm GitHub Copilot handle
+    /// for `(binary, model)`. Reuses the running server across consecutive
+    /// dictations and writing mode turns.
+    pub fn warm_copilot(&self, binary: &std::path::Path, model: &str) -> Arc<cli_llm::WarmCopilot> {
+        let model = model.trim();
+        let mut slot = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((b, m, warm)) = slot.as_ref() {
+            if b == binary && m == model {
+                let warm = Arc::clone(warm);
+                drop(slot);
+                warm.prime();
+                return warm;
+            }
+        }
+        let prev = slot.take().map(|(_, _, w)| w);
+        let warm = Arc::new(cli_llm::WarmCopilot::new(
+            binary.to_path_buf(),
+            model.to_string(),
+        ));
+        *slot = Some((binary.to_path_buf(), model.to_string(), Arc::clone(&warm)));
+        drop(slot);
+        if let Some(old) = prev {
+            let _ = std::thread::Builder::new()
+                .name("cleanup-copilot-stop".into())
+                .spawn(move || old.close());
+        }
+        warm.prime();
+        warm
+    }
+
+    /// Stops any warm GitHub Copilot server in the background.
+    pub fn stop_copilot(&self) {
+        if let Some((_, _, old)) = self
+            .copilot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = std::thread::Builder::new()
+                .name("cleanup-copilot-stop".into())
+                .spawn(move || old.close());
+        }
+    }
+
+    /// One request via the shared warm GitHub Copilot server (writing mode).
+    pub fn ask_copilot(
+        &self,
+        binary: &std::path::Path,
+        model: &str,
+        system: &str,
+        user: &str,
+        timeout: Duration,
+    ) -> Result<cli_llm::CliAnswer> {
+        let warm = self.warm_copilot(binary, model);
+        warm.ask(system, user, timeout)
     }
 
     fn lock(&self) -> MutexGuard<'_, EngineState> {
@@ -1230,6 +1355,7 @@ impl Engine {
                 .name("cleanup-stop".into())
                 .spawn(move || drop(server));
         }
+        self.stop_copilot();
     }
 
     /// One request outside a dictation's cleanup (writing mode): starts the
@@ -1442,8 +1568,8 @@ impl Session {
         }
     }
 
-    /// The step's model: Claude Code while `cli` is set, else the built-in
-    /// model's server (waiting up to [`LOAD_WAIT`] for it to load).
+    /// The step's model: Claude Code or GitHub Copilot while `cli` is set, else
+    /// the built-in model's server (waiting up to [`LOAD_WAIT`] for it to load).
     fn model<'a>(
         engine: &Arc<Engine>,
         model: &'a mut Option<StepModel>,
@@ -1452,14 +1578,43 @@ impl Session {
     ) -> Result<&'a dyn Model> {
         if model.is_none() {
             if let Some(c) = cli.clone() {
-                match Claude::new(c, system) {
-                    Ok(m) => *model = Some(StepModel::Claude(m)),
-                    Err(e) => {
+                match c.kind {
+                    CliKind::Claude => match Claude::new(c, system) {
+                        Ok(m) => *model = Some(StepModel::Claude(m)),
+                        Err(e) => {
+                            log::warn!(
+                                "Dictation cleanup: Claude Code is not usable ({e:#}); the built-in model takes over"
+                            );
+                            *cli = None;
+                            engine.warm("Claude Code failed");
+                        }
+                    },
+                    CliKind::Copilot => {
+                        if !c.binary.is_file() {
+                            log::warn!(
+                                "Dictation cleanup: GitHub Copilot CLI is missing ({}); the built-in model takes over",
+                                c.binary.display()
+                            );
+                            *cli = None;
+                            engine.warm("GitHub Copilot missing");
+                        } else if cli_llm::limited_until(CliKind::Copilot, &c.binary).is_some() {
+                            log::warn!(
+                                "Dictation cleanup: GitHub Copilot is rate-limited; the built-in model takes over"
+                            );
+                            *cli = None;
+                            engine.warm("GitHub Copilot rate-limited");
+                        } else {
+                            let warm = engine.warm_copilot(&c.binary, &c.model);
+                            *model = Some(StepModel::Copilot(Copilot::new(warm)));
+                        }
+                    }
+                    other => {
                         log::warn!(
-                            "Dictation cleanup: Claude Code is not usable ({e:#}); the built-in model takes over"
+                            "Dictation cleanup: {} is not supported for live cleanup; the built-in model takes over",
+                            other.label()
                         );
                         *cli = None;
-                        engine.warm("Claude Code failed");
+                        engine.warm("unsupported cleanup CLI");
                     }
                 }
             }
@@ -1470,30 +1625,30 @@ impl Session {
         Ok(model.as_ref().expect("set above").get())
     }
 
-    /// After a failed step: when it was Claude Code's, the built-in model
-    /// takes over for the rest of this dictation. Whether to try the step
-    /// again.
+    /// After a failed step: when it was a CLI's (Claude Code or GitHub Copilot),
+    /// the built-in model takes over for the rest of this dictation. Whether to
+    /// try the step again.
     fn fall_back(
         engine: &Arc<Engine>,
         model: &mut Option<StepModel>,
         cli: &mut Option<CliCleanup>,
         r: &Result<impl Sized>,
     ) -> bool {
-        if !matches!(model, Some(StepModel::Claude(_))) {
+        let Some(label) = model.as_ref().and_then(StepModel::cli_label) else {
             return false;
-        }
+        };
         if let Err(e) = r {
             let why = e
                 .downcast_ref::<cli_llm::CliError>()
                 .map(|c| c.failure.code())
                 .unwrap_or("failed");
             log::warn!(
-                "Dictation cleanup: Claude Code failed ({why}: {e:#}); the built-in model takes over"
+                "Dictation cleanup: {label} failed ({why}: {e:#}); the built-in model takes over"
             );
         }
         *model = None;
         *cli = None;
-        engine.warm("Claude Code failed");
+        engine.warm(&format!("{label} failed"));
         true
     }
 
