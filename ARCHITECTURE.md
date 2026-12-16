@@ -51,6 +51,7 @@ A meeting, on any platform:
 | Path | What it is |
 |---|---|
 | `crates/meeting-core` | The platform-independent pipeline. Defines the ports `Diarizer`, `Transcriber`, `Summarizer`, `SpeakerNamer`. No I/O except the language-model HTTP client in `summary.rs`. |
+| `crates/sokki-copilot` | Synchronous bridge over the official Rust `copilot-sdk` crate (`default-features = false`, JSON-RPC over stdio to the user's installed `copilot` CLI): zero-token auth/model inspection, full system-prompt replacement, and per-turn `response_schema` JSON output. |
 | `crates/diarize` | `Diarizer` implementations (Sortformer via transcribe.cpp; sherpa-onnx), voice embeddings, `VoiceProfiles`, model downloads. |
 | `crates/meeting-detect` | Mic-client sources (`macos.rs`, `linux.rs`), the app table (`apps.rs`), the pure debounce `Detector` and the `Watcher` thread. |
 | `crates/sokki-slack` | Slack huddle notes: sign-in with OAuth and PKCE, the huddle's message, posting the summary and the transcript into its thread. |
@@ -77,7 +78,7 @@ These hold everywhere; a change that breaks one is a bug.
   The prompt's timeout means no.
 - **Audio stays on the device.** The only network traffic: model downloads,
   the language model when the person picks a cloud provider or their own
-  Claude Code / Codex CLI (`meeting_core::cli_llm`), the phone
+  Claude Code / Codex / GitHub Copilot CLI (`meeting_core::cli_llm`), the phone
   link, Gmail when the person connects it to send notes, and the notes
   (summary and transcript text, never audio) posted to Slack after the
   person connected it. Each lives in one named place (`diarize::models`,

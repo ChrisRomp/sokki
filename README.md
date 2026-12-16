@@ -70,7 +70,7 @@ A 20 min call is ready about 3 min after you hang up, on an M-series Mac.
 
 ## What you need
 
-- A Mac with Apple silicon or Intel, macOS 14.2 or later. On Intel there is no built-in language model: summaries come from your Claude Code or Codex, and dictation cleanup from Claude Code ([why](docs/research/intel-mac-2026-12.md)).
+- A Mac with Apple silicon or Intel, macOS 14.2 or later. On Intel there is no built-in language model: summaries come from your Claude Code, Codex or GitHub Copilot, and dictation cleanup from Claude Code ([why](docs/research/intel-mac-2026-12.md)).
 - Or a PC with Windows 11 or 10, 64-bit (Intel or AMD), 16 GB of memory recommended. Windows may say it protected your PC: click More info, then Run anyway. Not on Windows yet: names from the Teams or Zoom window, the new Outlook (classic Outlook works), Windows on ARM ([docs/windows.md](docs/windows.md)).
 - 0.9 GB for the speech and speaker models, downloaded once.
 - For summaries on your computer: 5.1 GB more, and 5.6 GB of memory while a summary runs. Sokki offers the model under **Models → Language model**. Or pick Claude or GPT there with your own key.

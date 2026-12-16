@@ -18,5 +18,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # WebRTC AEC3 (pure-Rust port, BSD-3-Clause): removes the remote voices
 # from the microphone track before speaker detection.
 sonora = "0.3"
+# GitHub Copilot CLI bridge via the official Rust Copilot SDK (stdio JSON-RPC).
+sokki-copilot = { path = "../sokki-copilot" }
 
 [dev-dependencies]

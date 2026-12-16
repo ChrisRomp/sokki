@@ -20,8 +20,13 @@ const CODEX = {
   path: "/opt/homebrew/bin/codex",
   logged_in: true,
 };
+const COPILOT = {
+  provider: "copilot_cli",
+  path: "/opt/homebrew/bin/copilot",
+  logged_in: true,
+};
 
-async function languageTab(page: Page, s: Scenario) {
+async function languageTab(page: Page, s: Partial<Scenario>) {
   await open(page, { lang: "de", theme: "dark", section: "models", ...s });
   await page.getByRole("tab", { name: "Sprachmodell" }).click();
 }
@@ -43,12 +48,14 @@ test("every account model with its score; nothing changes before the consent", a
   await expect(rows).toHaveText([
     "Claude Sonnet 5.5",
     "GPT-6 Luna",
+    "Copilot Fusion (Auto)",
     "Gemma 4 E4B",
     "Qwen 3.5 9B",
   ]);
   await expect(page.locator("[data-note-score]")).toHaveText([
     "4,9/5",
     "3,7/5",
+    "wird gemessen",
     "2,4/5",
     "1,7/5",
   ]);
@@ -281,4 +288,103 @@ test("Intel Mac: no Gemma or Ollama, and nothing takes over when the CLI fails",
   await expect(page.getByText(/sobald es wieder geht/)).toBeVisible();
   await expect(page.getByText(/Gemma/)).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/intel-zustimmung.png` });
+});
+
+test("GitHub Copilot: consent, dynamic model selector, and no duplicate row", async ({
+  page,
+}) => {
+  await languageTab(page, {
+    meetingSettings: { summary_enabled: true, llm_provider: "builtin" },
+    extra: { find_llm_clis: [COPILOT] },
+  });
+  await expect(
+    page.locator('[data-note-model="copilot_cli|"] [data-mark]'),
+  ).toHaveText(["Kostenlos", "Dein Abo"]);
+
+  await page.getByText("Copilot Fusion (Auto)", { exact: true }).click();
+  await expect(
+    page.getByText("Deine Transkripte gehen dann an GitHub"),
+  ).toBeVisible();
+  expect(await calls(page, "set_meeting_settings")).toHaveLength(0);
+
+  await page
+    .getByRole("button", { name: /Copilot Fusion \(Auto\) nutzen/ })
+    .click();
+  let saved = await calls(page, "set_meeting_settings");
+  expect(saved.at(-1)[1].settings).toMatchObject({
+    llm_provider: "copilot_cli",
+    cli_model: "",
+    summary_enabled: true,
+  });
+
+  const select = page.locator("[data-copilot-model-select]");
+  await expect(select).toBeVisible();
+  await expect(select).toHaveValue("");
+  await select.selectOption("gpt-5.4");
+  saved = await calls(page, "set_meeting_settings");
+  expect(saved.at(-1)[1].settings).toMatchObject({
+    llm_provider: "copilot_cli",
+    cli_model: "gpt-5.4",
+    summary_enabled: true,
+  });
+  // Choosing a specific Copilot model keeps the single GitHub Copilot row.
+  await expect(page.locator('[data-note-model^="copilot_cli|"]')).toHaveCount(
+    1,
+  );
+  await select.selectOption("");
+  saved = await calls(page, "set_meeting_settings");
+  expect(saved.at(-1)[1].settings).toMatchObject({
+    llm_provider: "copilot_cli",
+    cli_model: "",
+    summary_enabled: true,
+  });
+});
+
+test("GitHub Copilot: single mount fetch, focus forces refresh, error keeps models with retry", async ({
+  page,
+}) => {
+  await languageTab(page, {
+    meetingSettings: {
+      summary_enabled: true,
+      llm_provider: "copilot_cli",
+      cli_model: "gpt-5.4",
+    },
+    extra: { find_llm_clis: [COPILOT] },
+  });
+  const select = page.locator("[data-copilot-model-select]");
+  await expect(select).toBeVisible();
+  await expect(select.locator('option[value="gpt-5.4"]')).toHaveText("GPT-5.4");
+  // Mount fetches the catalog once per CliSelected status refresh (no duplicate
+  // mount effect in useCopilotModels; StrictMode may run effects twice in dev).
+  const statusCalls = await calls(page, "meeting_llm_status");
+  let modelCalls = await calls(page, "list_copilot_models");
+  expect(modelCalls).toHaveLength(statusCalls.length);
+  for (const call of modelCalls) {
+    expect(call[1]).toEqual({ force: false });
+  }
+
+  // Simulate catalog failure on window focus (e.g. returning from Terminal):
+  // focus calls list_copilot_models with force=true, keeps the loaded list,
+  // and surfaces an error with a Recheck button.
+  await page.evaluate(() => {
+    (window as any).__copilotModelsError = "network timeout";
+    window.dispatchEvent(new Event("focus"));
+  });
+  const errBanner = page.locator("[data-copilot-models-error]");
+  await expect(errBanner).toBeVisible();
+  await expect(select.locator('option[value="gpt-5.4"]')).toHaveText("GPT-5.4");
+  await expect(select.locator('option[value="claude-sonnet-4.6"]')).toHaveText(
+    "Claude Sonnet 4.6",
+  );
+  modelCalls = await calls(page, "list_copilot_models");
+  expect(modelCalls.at(-1)[1]).toEqual({ force: true });
+
+  // Clearing the error and clicking retry forces a refresh and clears the banner.
+  await page.evaluate(() => {
+    (window as any).__copilotModelsError = null;
+  });
+  await errBanner.getByRole("button").click();
+  await expect(errBanner).toHaveCount(0);
+  modelCalls = await calls(page, "list_copilot_models");
+  expect(modelCalls.at(-1)[1]).toEqual({ force: true });
 });

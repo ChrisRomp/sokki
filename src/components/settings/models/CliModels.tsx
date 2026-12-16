@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, Cloud, Cpu, Lock } from "lucide-react";
 import {
   commands,
   type ClaudeLogin,
+  type CopilotModelChoice,
   type FoundLlmCli,
   type LlmCliSetup,
   type LlmStatus,
@@ -45,12 +46,20 @@ export const CLI_INFO: Record<
     lineKey: "meetings.lm.cli.codexLine",
     models: [{ value: "", labelKey: "meetings.lm.cli.default" }],
   },
+  copilot_cli: {
+    name: "GitHub Copilot",
+    account: "GitHub Copilot",
+    vendor: "GitHub",
+    lineKey: "meetings.lm.cli.copilotLine",
+    models: [{ value: "", labelKey: "meetings.lm.cli.copilotAuto" }],
+  },
 };
 
 /** Sokki's default model per CLI (`default_cli_model`). */
 export const CLI_DEFAULT_MODEL: Record<string, string> = {
   claude_cli: "sonnet",
   codex_cli: "",
+  copilot_cli: "",
 };
 
 export const isCli = (provider: string) => provider in CLI_INFO;
@@ -412,6 +421,51 @@ export const ClaudeLogins: React.FC<{ logins: ClaudeLogin[] }> = ({
   );
 };
 
+/** Models available under the signed-in GitHub Copilot account
+ * (`list_copilot_models`). Cached for 5 minutes in the engine; spends no
+ * tokens. Callers own when to fetch so mount and status refreshes do not
+ * duplicate cold-cache RPCs. */
+export function useCopilotModels(enabled: boolean) {
+  const [models, setModels] = useState<CopilotModelChoice[] | null>(null);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled) {
+      reqIdRef.current += 1;
+      setError(false);
+      setLoading(false);
+    }
+  }, [enabled]);
+
+  const refresh = useCallback(
+    async (force = false) => {
+      if (!enabled) return;
+      const id = ++reqIdRef.current;
+      setLoading(true);
+      try {
+        const r = await commands.listCopilotModels(force);
+        if (id !== reqIdRef.current) return;
+        if (r.status === "ok") {
+          setModels(r.data ?? []);
+          setError(false);
+        } else {
+          // Keep any previously loaded model list intact and surface retry.
+          setError(true);
+        }
+      } catch {
+        if (id !== reqIdRef.current) return;
+        setError(true);
+      } finally {
+        if (id === reqIdRef.current) setLoading(false);
+      }
+    },
+    [enabled],
+  );
+  return { models, error, loading, refresh };
+}
+
 /** Under the selected CLI: its model, what it writes, and its state, with
  * the sign-in one click away when it is signed out. */
 export const CliSelected: React.FC<{
@@ -431,19 +485,31 @@ export const CliSelected: React.FC<{
   const { logins, refresh: refreshLogins } = useClaudeLogins(
     provider === "claude_cli",
   );
+  const isCopilot = provider === "copilot_cli";
+  const {
+    models: copilotModels,
+    error: copilotModelsError,
+    loading: copilotModelsLoading,
+    refresh: refreshCopilotModels,
+  } = useCopilotModels(isCopilot && showModels);
   const several = (logins?.length ?? 0) > 1;
-  const refresh = useCallback(async () => {
-    void refreshLogins();
-    const r = await commands.meetingLlmStatus(false);
-    if (r.status === "ok") setStatus(r.data);
-  }, [refreshLogins]);
+  const refresh = useCallback(
+    async (forceModels = false) => {
+      void refreshLogins();
+      const r = await commands.meetingLlmStatus(false);
+      if (r.status === "ok") setStatus(r.data);
+      if (isCopilot && showModels) void refreshCopilotModels(forceModels);
+    },
+    [refreshLogins, isCopilot, showModels, refreshCopilotModels],
+  );
   useEffect(() => {
-    void refresh();
+    void refresh(false);
   }, [provider, model, refresh]);
-  // Back from Terminal: check again when the window gets the focus.
+  // Back from Terminal: check again when the window gets the focus, forcing
+  // a fresh Copilot model catalog in case the user switched accounts.
   useEffect(() => {
     const again = () => {
-      void refresh();
+      void refresh(true);
       onSignedIn();
     };
     window.addEventListener("focus", again);
@@ -452,9 +518,65 @@ export const CliSelected: React.FC<{
 
   const state = status?.state;
   const current = model || CLI_DEFAULT_MODEL[provider];
+  const copilotChoices = (copilotModels ?? []).filter(
+    (m) => !m.is_auto && m.id !== "auto",
+  );
+  const selectedCopilotValue = current === "auto" ? "" : current;
+  const hasSelectedCopilot =
+    selectedCopilotValue === "" ||
+    copilotChoices.some((m) => m.id === selectedCopilotValue);
   return (
     <div className="ms-[46px] me-[14px] mt-[2px] mb-[10px] flex flex-col gap-[10px] text-small">
-      {showModels && info.models.length > 1 && (
+      {showModels &&
+        isCopilot &&
+        state !== "logged_out" &&
+        state !== "no_cli" && (
+          <div>
+            <label
+              htmlFor="copilot-model-select"
+              className="mb-[5px] block text-label text-ink-3"
+            >
+              {t("meetings.lm.cli.model")}
+            </label>
+            <select
+              id="copilot-model-select"
+              data-copilot-model-select
+              value={selectedCopilotValue}
+              onChange={(e) => onModel(e.target.value)}
+              className="max-w-full rounded-[8px] border border-line bg-background px-[10px] py-[5px] text-small text-text focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary"
+            >
+              <option value="">{t("meetings.lm.cli.copilotAuto")}</option>
+              {copilotChoices.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.name || opt.id}
+                </option>
+              ))}
+              {!hasSelectedCopilot && (
+                <option value={selectedCopilotValue}>
+                  {selectedCopilotValue}
+                </option>
+              )}
+            </select>
+            {copilotModelsError && (
+              <div
+                role="status"
+                data-copilot-models-error
+                className="mt-[6px] flex items-center gap-[8px] text-warning"
+              >
+                <span>{t("meetings.lm.cli.copilotModelsError")}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={copilotModelsLoading}
+                  onClick={() => void refreshCopilotModels(true)}
+                >
+                  {t("meetings.lm.recheck")}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      {showModels && !isCopilot && info.models.length > 1 && (
         <div>
           <div className="mb-[5px] text-label text-ink-3">
             {t("meetings.lm.cli.model")}
@@ -536,13 +658,17 @@ export const CliSelected: React.FC<{
                   variant="warning"
                   onClick={async () => {
                     await commands.retryCliNow();
-                    void refresh();
+                    void refresh(true);
                   }}
                 >
                   {t("meetings.lm.cli.tryNow")}
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void refresh(true)}
+              >
                 {t("meetings.lm.recheck")}
               </Button>
             </span>

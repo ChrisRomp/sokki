@@ -1412,6 +1412,7 @@ mod tests {
         for cloud in [
             "claude_cli",
             "codex_cli",
+            "copilot_cli",
             "anthropic",
             "openai",
             "openrouter",

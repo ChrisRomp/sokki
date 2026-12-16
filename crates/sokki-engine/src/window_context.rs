@@ -27,6 +27,8 @@ pub fn model(kind: CliKind) -> &'static str {
         CliKind::Claude => "sonnet",
         // "Fast and affordable model for easier tasks" (Codex's model list).
         CliKind::Codex => "gpt-6-luna",
+        // Empty: Copilot Fusion (Auto).
+        CliKind::Copilot => "",
         CliKind::OpenCode => "google/gemini-4-neon",
     }
 }

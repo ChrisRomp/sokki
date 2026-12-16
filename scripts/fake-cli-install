@@ -1,11 +1,11 @@
 #!/bin/sh
 # A stand-in for the vendors' installers (sokki_engine::cli_install, with
 # SOKKI_CLI_INSTALL_SCRIPT pointing here): puts scripts/fake-llm-cli as
-# `$1` (codex or claude) into the first folder of $SOKKI_CLI_DIRS, signed
+# `$1` (codex, claude, or copilot) into the first folder of $SOKKI_CLI_DIRS, signed
 # out, and talks like an installer. Nothing is downloaded.
 # $FAKE_CLI_INSTALL=fail: fails like a download that broke off.
 set -e
-name=${1:?codex or claude}
+name=${1:?codex, claude, or copilot}
 dir=${SOKKI_CLI_DIRS%%:*}
 [ -n "$dir" ] || { echo "SOKKI_CLI_DIRS is not set" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)

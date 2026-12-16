@@ -289,6 +289,7 @@ test.describe("Models: speech and meeting notes on one screen", () => {
     await expect(page.locator("[data-note-model] b")).toHaveText([
       "Claude Sonnet 5.5",
       "GPT-6 Luna",
+      "Copilot Fusion (Auto)",
       "Gemma 4 E4B",
     ]);
     await expect(

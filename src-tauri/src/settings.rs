@@ -765,7 +765,8 @@ pub struct MeetingSettings {
     /// letters.
     pub glossary: Vec<String>,
     /// Write a summary, decisions and action items with a language model.
-    /// Intel Macs: off until Claude Code or Codex is picked (no built-in model there).
+    /// Intel Macs: off until Claude Code, Codex or GitHub Copilot is picked
+    /// (no built-in model there).
     pub summary_enabled: bool,
     /// The coach: its two pages about the person, "Wer du bist" (every four
     /// weeks) and "Diese Woche" (every Monday), written by the summary's
@@ -866,12 +867,15 @@ pub struct MeetingSettings {
     /// provider gets the transcript; its API key is the one stored for
     /// that provider under `post_process_api_keys`. Or a coding CLI the
     /// person already has, signed in to their own subscription:
-    /// "claude_cli" (Claude Code), "codex_cli" (OpenAI Codex) or
+    /// "claude_cli" (Claude Code), "codex_cli" (OpenAI Codex),
+    /// "copilot_cli" (GitHub Copilot) or
     /// "opencode_cli" (OpenCode; no row in the settings window yet). The
     /// transcript then goes to that vendor under their account; if
     /// the CLI fails, the built-in model takes over and a notice says so
     /// (`sokki_engine::llm::run_job`). Summaries, titles and answers use
-    /// it; dictation cleanup and word learning never do.
+    /// it; when `autocorrect_add_words` is on, word learning can also send
+    /// the surrounding typed paragraph to a selected cloud or CLI provider.
+    /// Dictation cleanup uses its own setting (`dictation_cleanup_cli`).
     pub llm_provider: String,
     /// Model for the cloud provider. Empty: the provider's default
     /// (see `meeting::process::default_cloud_model`).
@@ -882,8 +886,9 @@ pub struct MeetingSettings {
     /// Model on the local server.
     pub llm_model: String,
     /// Model for a CLI provider: "opus", "sonnet", "haiku" for Claude
-    /// Code, a model name for Codex. Empty: Sokki's default
-    /// (`sokki_engine::llm::default_cli_model`).
+    /// Code, a model name for Codex or GitHub Copilot. Empty: Sokki's
+    /// default (`sokki_engine::llm::default_cli_model`, or Copilot Fusion
+    /// Auto for GitHub Copilot).
     pub cli_model: String,
     /// Path of the CLI binary, when Sokki doesn't find it by itself (it
     /// looks on PATH, in ~/.local/bin, /opt/homebrew/bin, ~/.claude/local,

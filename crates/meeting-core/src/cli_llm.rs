@@ -1,7 +1,8 @@
 //! A coding CLI the person already has (Claude Code's `claude`, OpenAI's
-//! `codex`, `opencode`) as the language model: one headless call per request, run as a
-//! child process under the person's own login. Sokki never reads their
-//! credentials; the CLI signs in as it always does.
+//! `codex`, GitHub Copilot's `copilot`, `opencode`) as the language model: one
+//! headless call per request, run as a child process under the person's own
+//! login. Sokki never reads their credentials; the CLI signs in as it always
+//! does.
 //!
 //! Every call runs the CLI with everything but the model turned off: no
 //! tools, no MCP servers, no hooks, no settings or project files, no saved
@@ -20,6 +21,8 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
+pub use sokki_copilot::CopilotModel;
+
 /// Which CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CliKind {
@@ -27,6 +30,8 @@ pub enum CliKind {
     Claude,
     /// OpenAI's Codex CLI (`codex exec`).
     Codex,
+    /// GitHub Copilot CLI (`copilot --server --stdio` via `sokki-copilot`).
+    Copilot,
     /// OpenCode (`opencode run`), signed in to whatever providers the
     /// person set up there (Google, OpenAI, OpenCode Zen, …).
     OpenCode,
@@ -38,6 +43,7 @@ impl CliKind {
         match self {
             CliKind::Claude => "claude",
             CliKind::Codex => "codex",
+            CliKind::Copilot => "copilot",
             CliKind::OpenCode => "opencode",
         }
     }
@@ -61,6 +67,7 @@ impl CliKind {
         match self {
             CliKind::Claude => "Claude Code",
             CliKind::Codex => "Codex",
+            CliKind::Copilot => "GitHub Copilot",
             CliKind::OpenCode => "OpenCode",
         }
     }
@@ -524,6 +531,13 @@ fn command(req: &CliRequest, scratch: &Path, account: Option<&Path>) -> Result<C
             }
             cmd.arg("-");
         }
+        CliKind::Copilot => {
+            return Err(err(
+                req.kind,
+                CliFailure::Failed,
+                "GitHub Copilot runs through sokki-copilot, not a raw CLI command",
+            ));
+        }
         CliKind::OpenCode if req.agent.is_some() => {
             return Err(err(
                 req.kind,
@@ -647,7 +661,7 @@ fn opencode_default_model() -> Option<String> {
 /// so the instructions come first; OpenCode gets its in the agent.
 fn stdin_text(req: &CliRequest) -> String {
     match req.kind {
-        CliKind::Claude | CliKind::OpenCode => req.prompt.to_string(),
+        CliKind::Claude | CliKind::Copilot | CliKind::OpenCode => req.prompt.to_string(),
         CliKind::Codex if req.agent.is_some() => format!("{}\n\n{}", req.system, req.prompt),
         CliKind::Codex => format!(
             "{}\n\nDo not run commands, read files or browse; answer from the text below only.\n\n{}",
@@ -1096,6 +1110,9 @@ pub fn run(req: &CliRequest) -> Result<CliAnswer> {
 
 /// [`run`] under one login, without looking at limits.
 fn run_as(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
+    if req.kind == CliKind::Copilot {
+        return run_copilot(req, account);
+    }
     let started = Instant::now();
     let scratch = Scratch::new()?;
     let mut child = command(req, &scratch.0, account)?
@@ -1159,6 +1176,98 @@ fn run_as(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
     )
 }
 
+/// Runs one GitHub Copilot request via `sokki-copilot` (official Copilot SDK
+/// over stdio JSON-RPC) and maps its outcome into `CliAnswer` / `CliError`.
+fn run_copilot(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
+    if req.agent.is_some() {
+        return Err(err(
+            req.kind,
+            CliFailure::Failed,
+            "GitHub Copilot can't run workflows yet; use Claude Code or Codex",
+        ));
+    }
+    let env_path = child_path(req.binary);
+    let sdk_req = sokki_copilot::Request {
+        binary: req.binary,
+        model: req.model,
+        system: req.system,
+        prompt: req.prompt,
+        schema: req.schema,
+        timeout: req.timeout,
+        background: req.background,
+        env_path: Some(&env_path),
+    };
+    match sokki_copilot::run(&sdk_req) {
+        Ok(ans) => {
+            clear_account_limit(req.binary, account);
+            Ok(CliAnswer {
+                text: ans.text,
+                model: if ans.model.is_empty() {
+                    req.model.trim().to_string()
+                } else {
+                    ans.model
+                },
+                elapsed: ans.elapsed,
+            })
+        }
+        Err(ce) => Err(anyhow!(map_copilot_error(req.binary, account, ce))),
+    }
+}
+
+fn map_copilot_error(
+    binary: &Path,
+    account: Option<&Path>,
+    ce: sokki_copilot::CopilotError,
+) -> CliError {
+    let failure = match ce.failure {
+        sokki_copilot::FailureKind::Missing => CliFailure::Missing,
+        sokki_copilot::FailureKind::LoggedOut => CliFailure::LoggedOut,
+        sokki_copilot::FailureKind::Limit => CliFailure::Limit,
+        sokki_copilot::FailureKind::Timeout => CliFailure::Timeout,
+        sokki_copilot::FailureKind::Failed => CliFailure::Failed,
+    };
+    let mut e = CliError {
+        kind: CliKind::Copilot,
+        failure,
+        detail: shorten(&ce.detail),
+        resets_at: None,
+        held: false,
+    };
+    if failure == CliFailure::Limit {
+        let named = ce
+            .resets_at
+            .or_else(|| reset_from_text(&ce.detail, chrono::Local::now()));
+        e.resets_at = Some(note_limit(binary, account, named));
+        log::warn!(
+            "{} usage limit ({}): resting until {} ({})",
+            CliKind::Copilot.label(),
+            account_name(account),
+            e.resets_at.unwrap_or_default(),
+            if named.is_some() {
+                "the reset it named"
+            } else {
+                "no reset named; a guess"
+            }
+        );
+    }
+    e
+}
+
+/// Lists models available to the signed-in GitHub Copilot CLI account via
+/// `sokki-copilot`.
+pub fn copilot_models(binary: &Path) -> Result<Vec<CopilotModel>> {
+    if !binary.is_file() {
+        return Err(err(
+            CliKind::Copilot,
+            CliFailure::Missing,
+            binary.display().to_string(),
+        ));
+    }
+    let env_path = child_path(binary);
+    sokki_copilot::list_models_with_path(binary, Some(&env_path))
+        .map_err(|ce| anyhow!(map_copilot_error(binary, None, ce)))
+}
+
 /// The answer in a CLI's output, or its failure (a usage limit noted).
 #[allow(clippy::too_many_arguments)]
 fn answer(
@@ -1175,6 +1284,7 @@ fn answer(
     let parsed = match kind {
         CliKind::Claude => parse_claude(out, structured),
         CliKind::Codex => parse_codex(out),
+        CliKind::Copilot => Err("GitHub Copilot uses sokki-copilot".into()),
         CliKind::OpenCode => parse_opencode(out, structured),
     };
     match parsed {
@@ -1199,7 +1309,7 @@ fn answer(
             let all = format!("{detail}\n{errtext}");
             let event = match kind {
                 CliKind::Claude => claude_limit(out),
-                CliKind::Codex | CliKind::OpenCode => None,
+                CliKind::Codex | CliKind::Copilot | CliKind::OpenCode => None,
             };
             let failure = if event.is_some() {
                 CliFailure::Limit
@@ -1607,10 +1717,22 @@ pub fn logged_in(kind: CliKind, binary: &Path) -> Option<bool> {
 /// [`logged_in`] for one login ([`accounts`]), with its address and plan.
 /// Reads only what the CLI prints, never its credentials.
 pub fn auth_status(kind: CliKind, binary: &Path, account: Option<&Path>) -> Option<AuthStatus> {
+    if kind == CliKind::Copilot {
+        let env_path = child_path(binary);
+        return sokki_copilot::auth_status_with_path(binary, Some(&env_path))
+            .ok()
+            .map(|a| AuthStatus {
+                logged_in: a.logged_in,
+                email: a.login,
+                plan: a.auth_type,
+            });
+    }
     let mut cmd = Command::new(binary);
     match kind {
         CliKind::Claude => cmd.args(["auth", "status", "--json"]),
         CliKind::Codex => cmd.args(["login", "status"]),
+        // Handled above via `sokki-copilot`.
+        CliKind::Copilot => return None,
         // Many providers, each signed in its own way: no one answer.
         CliKind::OpenCode => return None,
     };
@@ -1668,7 +1790,7 @@ pub fn auth_status(kind: CliKind, binary: &Path, account: Option<&Path>) -> Opti
             logged_in: status.success(),
             ..Default::default()
         }),
-        CliKind::OpenCode => None,
+        CliKind::Copilot | CliKind::OpenCode => None,
     }
 }
 
@@ -2071,5 +2193,109 @@ mod tests {
         let p = child_path(Path::new("/opt/homebrew/bin/codex"));
         assert!(p.split(':').any(|d| d == "/usr/bin"));
         assert!(!p.contains("::"));
+    }
+
+    #[test]
+    fn copilot_kind_missing_binary_and_limit_cooldown_work_cleanly() {
+        assert_eq!(CliKind::Copilot.binary(), "copilot");
+        assert_eq!(CliKind::Copilot.label(), "GitHub Copilot");
+        assert_eq!(accounts(CliKind::Copilot), vec![None]);
+
+        let missing = run(&CliRequest {
+            kind: CliKind::Copilot,
+            binary: Path::new("/nonexistent/copilot"),
+            model: "",
+            system: "s",
+            prompt: "p",
+            schema: None,
+            timeout: Duration::from_secs(5),
+            background: false,
+            agent: None,
+        })
+        .unwrap_err();
+        let c = missing.downcast_ref::<CliError>().unwrap();
+        assert_eq!(c.failure, CliFailure::Missing);
+        assert_eq!(c.kind, CliKind::Copilot);
+
+        // Agent mode is rejected cleanly in PR 1.
+        let agent_err = run_copilot(
+            &CliRequest {
+                kind: CliKind::Copilot,
+                binary: Path::new("/bin/true"),
+                model: "",
+                system: "s",
+                prompt: "p",
+                schema: None,
+                timeout: Duration::from_secs(5),
+                background: false,
+                agent: Some(Agent {
+                    dir: Path::new("/tmp"),
+                    commands: &[],
+                    path_first: None,
+                    flags: None,
+                }),
+            },
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            agent_err.downcast_ref::<CliError>().unwrap().failure,
+            CliFailure::Failed
+        );
+
+        // Limit mapping registers cooldown in LIMITS.
+        let bin = Path::new("/test/register/copilot-limit");
+        let now = now_secs();
+        let ce = map_copilot_error(
+            bin,
+            None,
+            sokki_copilot::CopilotError {
+                failure: sokki_copilot::FailureKind::Limit,
+                detail: "429 Too Many Requests".into(),
+                resets_at: Some(now + 1800),
+            },
+        );
+        assert_eq!(ce.failure, CliFailure::Limit);
+        assert_eq!(ce.resets_at, Some(now + 1800));
+        assert_eq!(limited_until(CliKind::Copilot, bin), Some(now + 1800));
+        assert!(clear_limit(bin));
+        assert_eq!(limited_until(CliKind::Copilot, bin), None);
+    }
+
+    #[test]
+    #[ignore = "requires an installed, signed-in copilot CLI"]
+    fn live_copilot_structured_summary_probe() {
+        let bin = Path::new("/opt/homebrew/bin/copilot");
+        assert!(bin.is_file(), "copilot binary missing at {}", bin.display());
+        let auth = auth_status(CliKind::Copilot, bin, None).expect("auth_status");
+        assert!(auth.logged_in, "copilot CLI must be signed in");
+
+        let models = copilot_models(bin).expect("copilot_models");
+        assert!(!models.is_empty(), "expected non-empty model list");
+
+        let schema = serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "action_count"],
+            "properties": {
+                "title": { "type": "string" },
+                "action_count": { "type": "integer" }
+            }
+        });
+        let ans = run(&CliRequest {
+            kind: CliKind::Copilot,
+            binary: bin,
+            model: "",
+            system: "Return ONLY JSON matching the provided schema.",
+            prompt: "Synthetic notes: Sam and Pat agreed to ship widget v2 on Friday. Action: Pat updates the checklist.",
+            schema: Some(&schema),
+            timeout: Duration::from_secs(60),
+            background: false,
+            agent: None,
+        })
+        .expect("live copilot structured run");
+        let parsed: Value = serde_json::from_str(&ans.text).expect("valid JSON");
+        assert!(parsed["title"].is_string());
+        assert!(parsed["action_count"].is_i64());
     }
 }
