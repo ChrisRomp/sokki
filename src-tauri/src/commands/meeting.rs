@@ -209,7 +209,7 @@ pub fn open_meeting_from_pill(app: AppHandle) {
 /// The page reports that it shows what `open-meeting` asked for: logs the
 /// time from the click to the page on screen, and what is on screen
 /// (`section`, the meeting `shown`), so a test can check it. Over 300 ms
-/// is slow (CLAUDE.md, "Every action feels instant").
+/// is slow (AGENTS.md, "Every action feels instant").
 #[tauri::command]
 #[specta::specta]
 pub fn meeting_page_shown(

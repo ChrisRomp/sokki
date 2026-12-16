@@ -40,7 +40,7 @@ Nothing of it is adjustable.
 - **Emails:** give them. Drafts reach the right address; sending still
   needs the person's click. They go to the agent's provider with the note,
   which the "Der Agent bekommt" line says. No switch until a real case
-  needs one (CLAUDE.md "As few rules as possible").
+  needs one (AGENTS.md "As few rules as possible").
 
 ## One pattern for all prompts
 

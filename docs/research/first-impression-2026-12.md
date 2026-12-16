@@ -164,7 +164,7 @@ Proof batch after the fixes (3 Dec, 22:46–23:34, fresh install each time,
 Fred), "Zocke" (Anna). Real voices on this Mac: "Sokki" 27 of 27 in 15
 meeting notes, 5 of 5 in the kept dictations, no "sake"/"Saki". The swap
 by sound leaves real words alone ("sake" is one), so no rule was added
-(CLAUDE.md: rules only for a real case).
+(AGENTS.md: rules only for a real case).
 
 Sample meetings and languages: setup asks no language; the spoken
 languages come from macOS (changeable in All set and under Models).

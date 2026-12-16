@@ -63,7 +63,7 @@ Whether people notice the bar on the reminder (no test with people).
 ## Decision (30 Nov 2026) and what was dropped
 
 Robin picked the recommended version of each open point; the canvas page
-"Normen" was removed afterwards (CLAUDE.md, "Design canvas: only what is
+"Normen" was removed afterwards (`.claude/rules/ui-design.md`, "Design canvas: only what is
 current"). The versions that weren't picked, and why:
 
 - D1 Form: B (the 360 × 192 card with two buttons and the switch), C (a row

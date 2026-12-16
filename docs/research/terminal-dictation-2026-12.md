@@ -156,20 +156,40 @@ run 6. The Mac locks 5 min after the display sleeps (10 min idle), so by
 `NOT_BEFORE=23:00`: from the first check on an unlocked screen it holds the
 display awake (`caffeinate -d`), checking every 2 min until 23:00.
 
+## Run 9, 15–16 Dec (result, fix verified in Terminal.app)
+
+Started at 21:30 with `NOT_BEFORE=23:00`; the screen stayed unlocked and
+awake, the run began at 23:00. Test app from `meetings` with the fix
+(8579c6679), real paste (`SOKKI_TEST_REAL_PASTE=1`). All four dictations
+came out of the cleanup as 7 lines.
+
+- **Terminal.app: fixed.** "Instant paste: not here (a terminal or code
+  editor)", pasted once, cleaned, 25/25 words, nothing ran, 2.63 s from the
+  stop to the full text in the line.
+- **Claude Code in Terminal.app:** same decision, pasted once (Sokki: 2.47 s,
+  Ok), nothing sent (no session file). The text in Claude Code's input
+  could not be read: reading the window through Accessibility came back
+  empty (it did in run 5 too). The test now records Claude Code's terminal
+  output with `script -qF` instead; checked next night.
+- **Ghostty:** complete 25/25, nothing ran, 2.69 s.
+- **Secure Keyboard Entry on:** complete 25/25, nothing ran, 2.61 s.
+- iTerm2: the shell didn't start (N5). Secure Keyboard Entry 0 before and
+  after; oh-my-zsh update file restored byte for byte.
+
 ## Results
 
-Run 5 (numbers only, made-up text). Run 7 confirmed the instant-paste
-decision for all four targets but measured no text (see above).
+Run 9, 16 Dec (numbers only, made-up text). Run 5's Terminal.app and Claude
+Code rows (raw + cleaned text) are what the fix changed.
 
 | Target | Front app | Complete | Words | Executed | Stop → text (s) | Sokki: paste result | Notice shown |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Terminal.app | Terminal | no: raw + cleaned | – | 0 | 0.7 (draft) | instant paste, end not replaced | none |
+| Terminal.app | Terminal | yes | 25/25 | 0 | 2.63 | pasted once, cleaned | none |
 | iTerm2 | iTerm2 | not measured (shell didn't start) | | | | | |
-| Ghostty | Ghostty | yes | 25/25 | 0 | 2.51 | pasted once, cleaned | none |
+| Ghostty | Ghostty | yes | 25/25 | 0 | 2.69 | pasted once, cleaned | none |
 | Warp | nicht installiert – übersprungen | | | | | | |
 | VS Code terminal | nicht installiert – übersprungen | | | | | | |
-| Claude Code (Terminal.app) | Terminal | no: raw + cleaned | – | 0 (nothing sent) | 0.6 (draft) | instant paste, end not replaced | none |
-| Terminal.app, Secure Keyboard Entry on | Terminal | yes | 25/25 | 0 | 2.49 | pasted once, cleaned | none needed |
+| Claude Code (Terminal.app) | Terminal | not readable (see run 9) | – | 0 (nothing sent) | 2.47 (Sokki) | pasted once, cleaned | none |
+| Terminal.app, Secure Keyboard Entry on | Terminal | yes | 25/25 | 0 | 2.61 | pasted once, cleaned | none needed |
 
 ## Sources
 

@@ -5,8 +5,8 @@
 #   scripts/name-scan.sh A...B           # what branch B adds over A (merge gate)
 #
 # Why: Sokki's repo goes public; real names, Robin's home path and his work
-# address must never land in a commit (CLAUDE.md "Eval data and test
-# results", memory "made-up test data"). Until 2026-12 this was a grep in
+# address must never land in a commit (.claude/rules/evals.md, AGENTS.md "Hard
+# rules", memory "made-up test data"). Until 2026-12 this was a grep in
 # the agents' brief that matched inside ordinary words ("Newton") and that
 # agents forgot. Robin approved it as a check on 2026-12-04
 # (docs/research/engineering-rules-2026-12.md).

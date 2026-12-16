@@ -920,7 +920,7 @@ async openMeetingFromPill() : Promise<void> {
  * The page reports that it shows what `open-meeting` asked for: logs the
  * time from the click to the page on screen, and what is on screen
  * (`section`, the meeting `shown`), so a test can check it. Over 300 ms
- * is slow (CLAUDE.md, "Every action feels instant").
+ * is slow (AGENTS.md, "Every action feels instant").
  */
 async meetingPageShown(source: string, asked: string | null, section: string, shown: string | null, ms: number) : Promise<void> {
     await TAURI_INVOKE("meeting_page_shown", { source, asked, section, shown, ms });

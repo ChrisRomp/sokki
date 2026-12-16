@@ -33,7 +33,7 @@ Inventory, measurements and sources: `docs/research/meeting-events-2026-11.md`.
 | The notes mail waits before it goes out (15 min after the note, so a wrong name can be fixed first) | **One line under the speakers** in the meeting: "Notizen gehen um 14:47 an Lea Brandt, Jonas Weber · Jetzt senden · Nicht senden" (`MailWaiting.tsx`); no banner | Until it goes or is held | Robin 03.12.2026: pick B of four (canvas "Offen"); `docs/research/notes-mail-delay-2026-12.md` |
 | Something Sokki did by itself failed and one click fixes it: the notes mail or the Slack huddle post, because Gmail's or Slack's sign-in ran out | **Meeting row** top right (`Kind::Fix`): "Notizen nicht gesendet" over "Gmail ist abgemeldet", one button "Gmail verbinden" that starts the sign-in, X; plus a notice and a line with the same button on the note (`fix-in-place.md`) | No bar: until answered, the fix came another way, or 1 h; waits for a question that is up | Robin 14.12.2026: "open a popup and pull the user's attentions to this. within that message: A link / button that will set this up again"; form A recommended, waits for Robin's pick |
 | Notes were mailed or posted to Slack, a chat post failed, mic silence warning | macOS banner under Sokki's name (`meeting/notify_macos.rs`) | macOS decides | Shipped; Apple's notification centre so people can turn it off per app |
-| Start or stop failed | Error notice: toast in the window, tray, footer (`notices::raise`) | Toast times out; the notice stays until cleared or dismissed | AGENTS.md "Error notices" |
+| Start or stop failed | Error notice: toast in the window, tray, footer (`notices::raise`) | Toast times out; the notice stays until cleared or dismissed | `.claude/rules/notices.md` |
 
 Rule of thumb: a **question** that only makes sense now (record this call?
 keep recording?) gets a Sokki surface top right with buttons. A finished local
@@ -41,7 +41,7 @@ note stays quiet (no banner, Robin 01.12.2026). An external action or warning
 that can wait (mail sent, Slack post, chat notice failed, mic silent) gets a
 macOS banner, which people can silence per app (Apple HIG Notifications:
 "Provide concise, informative notifications"). A **failure** goes through
-`notices::raise`, never a new popup (AGENTS.md).
+`notices::raise`, never a new popup (`.claude/rules/notices.md`).
 
 ## Position, size and window type (decided)
 
@@ -60,7 +60,7 @@ macOS banner, which people can silence per app (Apple HIG Notifications:
 - **Several at once** stack downwards with 8 px between rows
   (`reminder.rs`, `ROW_GAP`).
 - **Test mode** builds the window hidden (`SOKKI_TEST_MIC`); no test puts a
-  window on Robin's screen (CLAUDE.md).
+  window on Robin's screen (`.claude/rules/testing.md`).
 
 ## Anatomy (decided; D1, D2, D4)
 
@@ -142,7 +142,7 @@ says which (`docs/research/reminder-without-link-2026-12.md`).
 ## Timing (decided; D3)
 
 - **Appears at once** when the event happens; the window is built off the
-  main thread, so nothing waits for it (CLAUDE.md "Every action feels instant").
+  main thread, so nothing waits for it (AGENTS.md "Every action feels instant").
 - **A question that has a default answers itself**, and a bar shows when:
   no answer to "Call in Zoom" is "Nicht jetzt" after 45 s; no answer to
   "Call beendet" is "Beenden" after 4 s; the Auto-Start card goes after

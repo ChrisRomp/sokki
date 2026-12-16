@@ -1,5 +1,5 @@
 //! Notices: how Sokki reports a failure that happens in the background.
-//! [`raise`] is the one way to do it; see "Error notices" in `AGENTS.md` for
+//! [`raise`] is the one way to do it; see `.claude/rules/notices.md` for
 //! how to add one.
 //!
 //! A dictation notice replaces the overlay, so a failure site calls [`raise`]

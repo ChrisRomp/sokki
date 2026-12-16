@@ -322,7 +322,7 @@ run() {
       echo "secure input active: $(secure_now)";;
     claude)
       mkdir -p "$claude_dir"
-      open -a Terminal "$(command_file claude "cd '$claude_dir' && tty > '$out/tty-claude' && claude --model haiku --permission-mode plan")"
+      open -a Terminal "$(command_file claude "cd '$claude_dir' && tty > '$out/tty-claude' && script -qF '$out/typescript-claude' claude --model haiku --permission-mode plan")"
       h=claude
       sleep 12;;
   esac

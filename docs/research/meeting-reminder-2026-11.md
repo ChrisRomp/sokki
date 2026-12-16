@@ -14,7 +14,7 @@
 | Small top-right glass window | `prompt.rs` `Kind::AutoStarted` (canvas M2.2) | Always on top, takes no focus, X over the corner on hover, hand cursor. The reminder card can be a new `Kind` of this window. |
 | Recording pill | overlay | Where a started recording shows; version 2 and 4 turn into it. |
 | Notifications under Sokki's name | `meeting/notify_macos.rs` (UserNotifications) | Banner with a click handler; no action buttons yet (needs a `UNNotificationCategory`). |
-| Starting a meeting | `meeting::start_meeting(app, source_app)` | Measured 31–35 ms click to recording (CLAUDE.md, 7c1a1311). |
+| Starting a meeting | `meeting::start_meeting(app, source_app)` | Measured 31–35 ms click to recording (AGENTS.md, 7c1a1311). |
 
 ## Without the calendar: call detection stays the base
 
@@ -46,8 +46,8 @@ macOS details that decide version 3: a banner disappears on its own; it only sta
 ## How this fits Sokki's rules
 
 - **Never records without an opt-in** (task, and "Meeting startet von selbst"): the reminder only records after a click on a button that says so (versions 2, 3, 4) or with a switch the user turned on (version 1). Ignoring or closing the reminder records nothing.
-- **Sokki does the step itself** (CLAUDE.md): the click both opens the call and starts the recording; no "now press record". Version 4 does this in one click with consent per meeting.
-- **Every action feels instant** (CLAUDE.md): on the click, the recording starts first (31–35 ms), the window turns into the pill at once, and the call app opens behind it. Opening Zoom can take seconds; the UI doesn't wait for it.
+- **Sokki does the step itself** (AGENTS.md): the click both opens the call and starts the recording; no "now press record". Version 4 does this in one click with consent per meeting.
+- **Every action feels instant** (AGENTS.md): on the click, the recording starts first (31–35 ms), the window turns into the pill at once, and the call app opens behind it. Opening Zoom can take seconds; the UI doesn't wait for it.
 - **As few rules as possible:** Granola's "2+ attendees" rule is not copied until a real case shows it is needed; a solo focus block with a Meet link would get a reminder, which may turn out to be annoying. Watch for it.
 
 ## Edge cases the designs cover

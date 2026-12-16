@@ -57,7 +57,7 @@ The app's note has 3 short lines (under 2 s) in other languages in the first 30 
 - Not quiet background: −30.5 to −34.2 dB, louder than the median line (−36.8 dB; lowest −48.9).
 - A language hint does nothing with Parakeet Ultra: German and English hints changed 0 of 158 lines (Parakeet reports no detected language either).
 - The text of these lines changes between runs (transcribed alone vs. in the pipeline: 106 of 158 lines differ at all; the odd ones come out in different languages each time).
-- Not fixed. Options: drop a short line whose script or letters (Cyrillic, ř, ł, ą …) belong to neither meeting language; or transcribe short turns together with their neighbours (R11, `window_s`, off because mixed-language windows broke). Needs more real cases before a rule (CLAUDE.md "As few rules as possible").
+- Not fixed. Options: drop a short line whose script or letters (Cyrillic, ř, ł, ą …) belong to neither meeting language; or transcribe short turns together with their neighbours (R11, `window_s`, off because mixed-language windows broke). Needs more real cases before a rule (AGENTS.md "As few rules as possible").
 
 ## Sources
 

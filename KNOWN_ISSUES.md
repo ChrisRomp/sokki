@@ -738,6 +738,41 @@ Measured on Robin's writing (47k words, `mobile/keyboard/tools/robin_eval.py`, 2
   that ⌥ also starts a dictation for a moment (seen 2026-12-15: 0.3 s, no
   sound, skipped). Nothing is pasted, but the dictation pill may flash.
   Not fixed; the meeting key could swallow the dictation key's press.
+- **Fixed 2026-12-16:** a reminder without a call link said "Telefonat ·
+  03.12.2026" when the event's notes held a German date ("Verschoben vom
+  03.12.2026", since 0.2.159). Phone numbers in events
+  (`meeting_mail::reminder::phone_number`) now skip every date or time
+  whole and stop before a date no number can be ("03.12.2026",
+  "2026-12-03", "03.12.", "14:00").
+- Phone numbers in events, still open (no real case yet):
+  - A local number without an area code ("555-0100") or without "+"
+    ("49 151 …") isn't found.
+  - An order or ticket number that starts with 0 and has 7–15 digits
+    counts as a phone number.
+  - A number whose first block reads as a date or time isn't found: eight
+    digits ("01122019 …"), a time range alone or with a block of one or two
+    digits after it ("0221-1234", "0221-1234 56"),
+    day-month-year ("06-12-34 56 78", "06.12.34 56 78"), and the same
+    blocks of eight digits or times followed by more ("01122019 4567").
+  - A dotted number that ends in a day-and-month block plus a full stop
+    is cut there ("089 1234 12.11." gives "089 1234"; "089 12.11." is
+    lost). On purpose: so "0171 2345678 / 03.12." gives the number without
+    the date.
+  - Opening hours right before a number run into it ("Mo-Fr 0900-1700 030
+    1234567" is lost: 18 digits), and so does a number that starts with a
+    dotted time ("12.30 4567890").
+  - A number with a long extension or PIN past 15 digits is lost, also in
+    a `tel:` link ("tel:+49 30 1234567 12345678").
+  - A number followed, with only a space or slash between, by a dotted
+    time or a short date takes it in ("0171 2345678 09.30"), or past 15
+    digits is lost ("… 3.12.26").
+  - A short block that starts with 0 runs into the number after it
+    ("Raum 0.12 030 1234567" gives "0.12 030 1234567"); older than this
+    fix.
+  - "TEL:" in capitals isn't read as a link (the number after it is still
+    found).
+  - Two numbers in one field run into one and are lost past 15 digits
+    ("0171 2345678 / 030 1234567"); older than this fix.
 - A reminder closed with X comes back after Sokki restarts (the closed set
   is only in memory). Seen 2026-12-01 after an update restart.
 - A test app with a new bundle id can put a Keychain password dialog on the
@@ -843,5 +878,5 @@ Measured on Robin's writing (47k words, `mobile/keyboard/tools/robin_eval.py`, 2
 | N1 | Night tests that need the front window can't run: the Mac locks 5 min after the display sleeps (display sleep 10 min), so an idle Mac at night is a locked Mac | 4 Dec, 00:30–03:00: the terminal dictation test found the screen locked; no window opened, AppleEvents to Terminal and iTerm2 timed out | the test holds the display awake (`caffeinate -d`) once it sees an unlocked screen; it needs Robin to leave the Mac unlocked when he stops working |
 | N2 | The lock check of the night tests read a locked screen as unlocked: `ioreg -n Root` doesn't show `CGSSessionScreenIsLocked` on macOS 26 | 4 Dec: locked screen, check said unlocked | fixed: `scripts/night/screen_locked.swift` (CGSessionCopyCurrentDictionary) in all night tests |
 | N3 | An agent may not send AppleEvents to Terminal at night: macOS can't show the "control Terminal" prompt on a locked screen and recorded "denied" for T3 Code → Terminal | 4 Dec 02:32, TCC: T3 Code → com.apple.Terminal = denied | the terminal test opens `.command` files instead (no AppleEvents); other scripts that `tell application "Terminal"` need Robin's OK in Privacy & Security → Automation |
-| N4 | Dictating into Terminal.app (and Claude Code in it) put the raw text and the cleaned text into the line: the instant paste ran there, because Terminal's scrollback reads as a text field | 12 Dec night test: 197 + 168 chars in one line, nothing ran | fixed 12 Dec: terminals and code editors are checked before the readable check (`instant_paste::terminal_or_code`). Run 7 (13 Dec) confirmed the decision ("not here" in Terminal.app and Claude Code), but pasted nothing (test used the wrong variable, fixed); full retest in run 8 |
+| N4 | Dictating into Terminal.app (and Claude Code in it) put the raw text and the cleaned text into the line: the instant paste ran there, because Terminal's scrollback reads as a text field | 12 Dec night test: 197 + 168 chars in one line, nothing ran | fixed 12 Dec: terminals and code editors are checked before the readable check (`instant_paste::terminal_or_code`). verified 16 Dec (night run 9): Terminal.app gets the cleaned text once, complete, nothing runs; Claude Code takes the same path ("not here", nothing sent), its input box is read in the next run |
 | N5 | The terminal night test couldn't drive iTerm2: iTerm2 opened, but the test's `.command` file didn't run | 12 Dec, run 5 | find what iTerm2 shows on first open (a dialog?) on a backstage display; until then iTerm2 is unmeasured |

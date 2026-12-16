@@ -5,8 +5,10 @@
 #
 #   scripts/merge-gate.sh [BASE]          # BASE defaults to meetings
 #   WEBSITE_OK="Robin 4.12.: passt" scripts/merge-gate.sh
+#   REVIEW=1 scripts/merge-gate.sh        # plus a second reviewer for core changes
+#   REVIEW=1 REVIEW_ACK="nits only" …      # findings read and accepted
 #
-# Fast: no compiling. Robin approved it on 2026-12-04 (proposal 4 in
+# Fast: no compiling (REVIEW=1 adds a review of a few minutes). Robin approved it on 2026-12-04 (proposal 4 in
 # docs/research/engineering-rules-2026-12.md). Each failure names its cause.
 set -uo pipefail
 REPO="$(git rev-parse --show-toplevel)"
@@ -64,6 +66,23 @@ if out=$(bun scripts/check-fix-in-place.ts 2>&1); then ok "every 'in Settings' t
 
 CUR="one logo"; step "$CUR"
 if out=$(bash scripts/check-logo.sh 2>&1); then ok "main logo only (docs/design/logo.md)"; else bad "$out"; fi
+
+# Off by default: it costs a few minutes and tokens. The release manager
+# turns it on for branches that touch the app's core (scripts/second-review.sh).
+CUR="second review"; step "$CUR"
+if [[ "${REVIEW:-0}" != 1 ]]; then ok "off (REVIEW=1 turns it on)"
+else
+  # The full report goes to its file; the gate shows only the verdict.
+  out=$(scripts/second-review.sh "$BASE" 2>&1); rc=$?
+  if [[ $rc -eq 0 ]]; then ok "$(echo "$out" | tail -1)"
+  elif [[ $rc -eq 1 && -n "${REVIEW_ACK:-}" ]]; then
+    report=$(echo "$out" | tail -1 | grep -o '/[^ ]*\.md$')
+    [[ -n "$report" ]] && printf '\nACCEPTED %s: %s\n' "$(date '+%F %R')" "$REVIEW_ACK" >>"$report"
+    ok "$(echo "$out" | tail -1 | cut -c1-60)…; accepted: $REVIEW_ACK"
+  elif [[ $rc -eq 1 ]]; then bad "$(echo "$out" | tail -1)" \
+      "Findings are advisory: fix them, or accept with REVIEW_ACK=\"<reason>\" and put the reason in the merge commit."
+  else bad "$(echo "$out" | tail -1)" "The review didn't run; retry, or SECOND_REVIEWER=codex."; fi
+fi
 
 echo
 if [[ ${#fails[@]} -eq 0 ]]; then echo "merge-gate: all clear for $(git rev-parse --abbrev-ref HEAD) into $BASE"; exit 0; fi

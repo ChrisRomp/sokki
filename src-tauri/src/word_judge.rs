@@ -301,7 +301,7 @@ pub fn parse(reply: &str, words: &[String]) -> HashMap<String, (Verdict, String)
 /// (30.11.2026) it blocked 13 right fixes of Opus and Sonnet (compounds and names the Mac's
 /// dictionary lacks: "Abstraktionelevel" -> "Abstraktionslevel") and no harmful one; the
 /// harmful fixes measured (Haiku: "ieine" -> "eine") went to known words anyway. Turn it on
-/// once a real case needs it (CLAUDE.md "As few rules as possible").
+/// once a real case needs it (AGENTS.md "As few rules as possible").
 const FIX_ONLY_TO_KNOWN: bool = false;
 
 /// What to do with a verdict. `known(w)`: the spell checker or the Wörterbuch knows `w`

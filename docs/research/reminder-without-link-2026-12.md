@@ -27,6 +27,51 @@ a run starting with "+", "0" or "(", 7–15 digits, only " -./()" between,
 not inside a word. It leaves out dates, "Meeting-ID 123 4567 8901",
 "PIN 0815", "Raum 0.12", version numbers (unit tests).
 
+**Fixed 16.12.2026: German dates were phone numbers.** The second reviewer
+found that "Verschoben vom 03.12.2026" in the notes made the row say
+"Telefonat · 03.12.2026" (released in 0.2.159; the tests had ISO dates
+only). First fix (5d5011751): a "0" start needed a three-digit area code.
+The second reviewer then found it dropped two-digit area codes (Vienna 01,
+Milan 02, Rome 06, France), still read "KW (49) 03.12.2026", "+1
+03.12.2026", "Hotel: 03.12.2026" (the "tel:" in "Hotel:"), "0900-1700" and
+"03122026", and lost "0171 2345678 / 03.12.2026" (one run over 15 digits).
+
+Two more reviews (c2129df72, 5d14f753a) found shapes inside a number read
+as dates or times: "01.02.03.04.05", "0711-12-34-56", "0800-1234-1200",
+"+49 30 12122019", "040 1030-1215" (an extension), "(030) 12-11-56"; a
+`tel:` link that ran on into a date; and an overflow (panic in debug) on a
+group of 10+ digits after "49-".
+
+Now (`date_or_time`): the start stays "+", "0" or "(" plus a digit. A date
+or time at the start of a run is skipped: day and month in either order
+with ".", "/" or "-" and a 2- or 4-digit year or none ("03.12."), ISO,
+ddmmyyyy, "HHMM-HHMM", "14:00". Inside a run only what no number looks
+like ends it: a 4-digit-year date, ISO with a real year, month and day,
+"03.12.", "14:00"; the short shapes stay blocks of the number. A year that
+goes on with the same separator is no year ("01.02.03.04.05"). `tel:`
+counts only as a word of its own and uses the same run. A fourth review
+(of 0b34774ba; fix 4e8e3e91a) found the month or year of "12.03.2026" or "2026-12-03"
+starting a number ("03.2026 15"): a date is now skipped whole wherever the
+scan meets it, and a four-digit block after day and month must be a
+19xx/20xx year to count. A fifth review (of 4e8e3e91a; fix da86c98c7):
+"0151-1234 5678" was lost as a time range, so "HHMM-HHMM" with a block of
+three or more digits after it is a number now, and a `tel:` link holds at
+most 15 digits too. A sixth review (of da86c98c7): dotted times ("09.00 -
+10.30"), dates with spaces ("03. 12. 2026") and "0830 - 0945 3 Personen"
+were numbers; now skipped. The sixth review also said this is many
+heuristics for one real case (AGENTS.md "As few rules as possible"); the
+release manager asked for each finding to be fixed with a test, and from
+here on new rare shapes go to KNOWN_ISSUES unless a real event shows one.
+A seventh review (of 553cf6a74) found only such shapes; a two-digit year
+after a space ("03.12. 06 1234 5678") was fixed, the rest is in
+KNOWN_ISSUES and accepted with REVIEW_ACK. An eighth review (of
+ab21416b5): a `tel:` link that looks like a time ("tel:0800-1234") was
+dropped; a link's start is now a number whatever it looks like. Accepted on
+purpose: "dd.mm." ends a number ("089 1234 12.11." gives "089 1234") so that
+"0171 2345678 / 03.12." doesn't take the date in; neither has a real case.
+Cases: `phone_numbers_and_what_only_looks_like_one`; open gaps:
+KNOWN_ISSUES.md (Calendar).
+
 Widths measured in the 460 px row (12 px text): the time line has 161 px
 next to the button; "· Telefonat +49 171 2345678" needed 237, "· Vor Ort
 Café am Markt" 202, "· Kein Link im Termin" 178. Hence the kind alone in

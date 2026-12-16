@@ -1,6 +1,6 @@
 # Design decisions without a research note (Nov 2026)
 
-**Date:** 2026-11-29. **Task:** clean up the "Sokki app" design canvas (CLAUDE.md, "Design canvas: only what is current"; Robin, 29 Nov: "alte Ideen raus, nur was gerade noch implementiert ist bleibt drin"). Designs that were decided but have no feature note of their own are recorded here before their boards left the canvas. Features with a note have a section "Designs not picked" there.
+**Date:** 2026-11-29. **Task:** clean up the "Sokki app" design canvas (`.claude/rules/ui-design.md`, "Design canvas: only what is current"; Robin, 29 Nov: "alte Ideen raus, nur was gerade noch implementiert ist bleibt drin"). Designs that were decided but have no feature note of their own are recorded here before their boards left the canvas. Features with a note have a section "Designs not picked" there.
 
 | Feature | Built (canvas "Sokki heute") | Not picked, and why |
 |---|---|---|

@@ -22,9 +22,9 @@ in `docs/research/`).
 
 Related rules elsewhere:
 
-- `AGENTS.md`, "Error notices": the one way to report a failure (`notices::raise`).
-- `CLAUDE.md`: "Every action feels instant", "Sokki does the step itself",
-  four versions for every screen design, full-app designs with the real
-  `SokkiMark`.
+- `.claude/rules/notices.md`, "Error notices": the one way to report a failure (`notices::raise`).
+- `AGENTS.md` "Product rules": "Every action feels instant", "Sokki does
+  the step itself". `.claude/rules/ui-design.md`: four versions for every
+  screen design, full-app designs with the real `SokkiMark`, the canvas.
 - The Sokki app design canvas (every screen; the norms' options on its page
   "Normen"). Its link is on the Sokki Board.

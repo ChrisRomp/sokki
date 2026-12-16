@@ -115,7 +115,7 @@ deletes `screen.mov` afterwards.
 | Video on disk per minute (bench) | 10.40 (`screen.mov`) + 16.01 (`.mp4`) = **26.4 MB** | **0.27 MB** (only in the `.mp4`) |
 | Plus sound | in the `.mp4` (AAC, export default) and the FLAC copies | ≈ 0.24 MB AAC in the `.mp4`, plus the FLAC copies (≈ 0.2–0.7 MB/min each) as before |
 
-No setting was added: one default fits (CLAUDE.md "As few rules as possible").
+No setting was added: one default fits (AGENTS.md "As few rules as possible").
 
 **Limits:** a 1080-line cap is the 1× size of a 4K screen and below 1× on a 5K or 6K screen
 (27"/32" at 2×), where 11 pt text gets fewer pixels than measured here. Not measured; add a
@@ -152,3 +152,16 @@ ScreenCaptureKit scaling was not part of the bench (see the app test below).
 - Apple, ScreenCaptureKit `SCStreamConfiguration` (`width`, `height`,
   `minimumFrameInterval`): https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration
 - Apple, Vision `VNRecognizeTextRequest`: https://developer.apple.com/documentation/vision/vnrecognizetextrequest
+
+## Measured on real files (2026-12-16)
+
+Task (release manager, scheduled check): ffprobe the "Meeting with screen" files in `~/Movies/Sokki` (metadata only, never opened) and compare with the targets above (HEVC, ≤ 1080 lines, ~2 fps; one AAC track, mono, 16 kHz; ≈ 0.36 MB/min).
+
+| File | Length | Video | fps | Audio | Size | MB/min |
+|---|---|---|---|---|---|---|
+| 10.12. 19:04 | 16.0 s | HEVC 1670×1080 | 2.0 | AAC mono 16 kHz | 0.31 MB | 1.14 |
+| 10.12. 19:09 | 6.0 s | HEVC 1670×1080 | 2.0 | AAC mono 16 kHz | 0.09 MB | 0.88 |
+
+- Format matches the targets on every point: HEVC, 1080 lines, 2 fps, one mono 16 kHz AAC track.
+- Size per minute can't be judged yet: both are short tests (6 and 16 s), where the first full frame and the file header dominate. Re-measure on the first screen meeting longer than 10 minutes.
+- These are the only two files; no real meeting has been recorded with screen since the change.

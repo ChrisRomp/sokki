@@ -26,7 +26,11 @@ dist-ssr
 *.sln
 *.sw?
 
-.claude/
+# .claude/: only the area rules are shared (Robin, 16.12.2026); they are
+# public like every other doc, so nothing private goes in there.
+# settings.local.json and worktrees stay private.
+.claude/*
+!.claude/rules/
 
 /target/
 recording_*

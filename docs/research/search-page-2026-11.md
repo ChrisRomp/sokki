@@ -54,7 +54,7 @@ Dropped, and why:
 | Keystroke → results on screen, page only | Playwright, fake index (`tests/search.spec.ts`) | 2–22 ms |
 | Keystroke → search in the app, typed letter by letter | test app, 3 made-up meetings (`scripts/test-cli.sh`, `SOKKI_TEST_SEARCH`), 30 Nov | 0.2–0.4 ms per keystroke; thread 0.2 ms; all 26 checks pass |
 
-Target: under 100 ms from keystroke to results (CLAUDE.md "Every action
+Target: under 100 ms from keystroke to results (AGENTS.md "Every action
 feels instant"). Each keystroke searches, no delay; only the newest answer
 is shown. The page writes its time to `data-search-ms` and the console.
 

@@ -1,256 +1,179 @@
 # AGENTS.md
 
-This file provides guidance to AI coding assistants working with code in this repository.
+Guidance for every AI coding assistant in this repository (Codex reads this
+file; Claude Code reads it through CLAUDE.md). Rules for one part of the
+code live in `.claude/rules/` (table at the end): Claude Code loads them by
+itself when it touches those paths; every other assistant reads the file
+before editing there.
 
-## Development Commands
+## Sokki: where things are
 
-**Prerequisites:**
+- `ARCHITECTURE.md`: the map. One engine (`crates/sokki-engine`), thin hosts
+  per platform (macOS/Windows: `src-tauri`; Linux/Omarchy: `crates/sokki`),
+  the code map and the invariants every change keeps.
+- `MEETINGS.md`: what the fork adds, layout, tests, build.
+- `CLI.md`: the `sokki` command (`transcribe`, `ask`, `config` for every
+  setting) and the app's flags. Keep it current with `scripts/sokki`.
+- `CONFIG.md`: every setting and how to change it. Settings live in
+  `~/Library/Application Support/org.sokki.app/settings_store.json`; the app
+  applies external edits within a second (`src-tauri/src/config_watch.rs`).
+  Regenerate with `scripts/gen_config_docs.py` after changing `settings.rs`.
+- `KNOWN_ISSUES.md`: every known problem. Add new ones there; don't wave
+  quality problems away.
+- `docs/research/`: the measurements behind every choice of model, prompt,
+  live mode and runtime. Read it before changing any of these; add every new
+  measurement with its date, task, numbers and sources (no transcript text).
+  Robin (2026-11-25): "This information needs to be kept."
+- `docs/design/`: Sokki's design norms (`.claude/rules/ui-design.md`).
+- Releases: `scripts/release.sh`. It uploads the update feed (`latest.json`);
+  a release made by hand has none.
 
-- [Rust](https://rustup.rs/) (latest stable)
-- [Bun](https://bun.sh/) package manager
+## Commands
 
-**Core Development:**
-
-```bash
-# Install dependencies
-bun install
-
-# Run in development mode
-bun run tauri dev
-# If cmake error on macOS:
-CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
-
-# Build for production
-bun run tauri build
-
-# Frontend only development
-bun run dev        # Start Vite dev server
-bun run build      # Build frontend (TypeScript + Vite)
-bun run preview    # Preview built frontend
-```
-
-**Linting and Formatting (run before committing):**
-
-```bash
-bun run lint              # ESLint for frontend
-bun run lint:fix          # ESLint with auto-fix
-bun run format            # Prettier + cargo fmt
-bun run format:check      # Check formatting without changes
-bun run format:frontend   # Prettier only
-bun run format:backend    # cargo fmt only
-```
-
-**Model Setup (Required for Development):**
+Prerequisites: [Rust](https://rustup.rs/) (latest stable), [Bun](https://bun.sh/).
+Platform setup: [BUILD.md](BUILD.md).
 
 ```bash
-mkdir -p src-tauri/resources/models
-curl -L -o src-tauri/resources/models/silero-vad-v6.2-F32.gguf https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf
+bun install                 # dependencies
+bun run tauri dev           # dev mode (cmake error on macOS: CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev)
+bun run dev | build         # frontend only (Vite)
+bun run lint                # ESLint (lint:fix to fix)
+bun run format              # Prettier + cargo fmt (format:check to check)
+bun run check:translations  # every key in every locale
 ```
 
-For detailed platform-specific build setup, see [BUILD.md](BUILD.md).
+Model for development:
+`mkdir -p src-tauri/resources/models && curl -L -o src-tauri/resources/models/silero-vad-v6.2-F32.gguf https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf`
 
-## Architecture Overview
+## Hard rules on Robin's Mac
 
-Sokki is a cross-platform desktop speech-to-text application built with Tauri 2.x (Rust backend + React/TypeScript frontend).
+- **Never start Sokki's binary from a shell**, only `open -a Sokki` (or
+  `open -g`). A shell-started Sokki gets the shell's macOS permissions; on
+  2026-11-19 its onboarding reset the running Sokki's Accessibility grant and
+  froze all keyboard and mouse input. Never run `tccutil`, never click
+  onboarding's permission buttons, no relaunch loops.
+- **Heavy jobs wait in the Mac-wide queue** (`~/.local/bin/build-slot`): app
+  builds, `cargo test`/`build` of src-tauri, emulators, model runs. Start
+  detached (`build-slot submit --name "<task>" -- <cmd>`), then repeat
+  `build-slot wait <job>` until it exits with anything but 124. Nothing heavy
+  while a meeting records or processes. Details: `.claude/rules/building.md`.
+- **Private data never enters the repo**: no real names, mails, meeting,
+  chat or typing content in commits, tests, fixtures or docs. Tests use
+  made-up data. Eval data lives outside (`.claude/rules/evals.md`).
+- Kill only your own processes, never by a shared name. Never change a
+  language model's temperature.
 
-### Backend Structure (src-tauri/src/)
+## Checks instead of rules
 
-- `lib.rs` - Main entry point, Tauri setup, manager initialization
-- `managers/` - Core business logic:
-  - `audio.rs` - Audio recording and device management
-  - `model.rs` - Model downloading and management
-  - `transcription.rs` - Speech-to-text processing pipeline
-  - `history.rs` - Transcription history storage
-- `audio_toolkit/` - Low-level audio processing:
-  - `audio/` - Recording sink (VAD, levels, live streaming feed), output devices, WAV I/O
-  - `vad/` - Voice Activity Detection (Silero VAD)
-- `commands/` - Tauri command handlers for frontend communication
-- `cli.rs` - CLI argument definitions (clap derive)
-- `shortcut.rs` - Global keyboard shortcut handling
-- `settings.rs` - Application settings management
-- `notices.rs` - Reports background errors to the user (see [Error notices](#error-notices))
-- `overlay.rs` - Recording overlay window (platform-specific)
-- `signal_handle.rs` - `send_transcription_input()` reusable function
-- `utils.rs` - Platform detection helpers
+Robin (2026-12-04): a correction that repeats becomes a check, not another
+line here (docs/research/engineering-rules-2026-12.md). What stops you:
 
-### Frontend Structure (src/)
+- `.githooks/` (every commit and merge): noreply author, no private names in
+  added lines (`scripts/name-scan.sh`); `pre-push` refuses pushing meetings'
+  history to the public repo. Side sessions never push and never merge into
+  `meetings`. Don't bypass with `--no-verify`.
+- `scripts/merge-gate.sh`: run it before you hand a branch over; the release
+  manager runs it before every merge. `website/` changes need `Website-OK:`
+  with Robin's words. `REVIEW=1` adds a second reviewer with fresh context
+  for branches that touch `src-tauri/` or `crates/sokki-engine/`
+  (`scripts/second-review.sh`).
+- `scripts/check-logo.sh` + `tests/logo.spec.ts`: one logo, never recoloured
+  (`docs/design/logo.md`). `scripts/check-website-facts.ts`: a changed
+  default needs the matching sentence on sokki.org.
+  `scripts/check-platforms.ts`: every public platform named in the docs.
+  `scripts/check-fix-in-place.ts`: no "in Settings" text without its button.
+- `scripts/canvas-lint.py <canvas.json>` before every canvas publish.
 
-- `App.tsx` - Main component with onboarding flow
-- `components/` - React UI components:
-  - `settings/` - Settings UI
-  - `model-selector/` - Model management interface
-  - `onboarding/` - First-run experience
-  - `overlay/` - Recording overlay UI
-  - `update-checker/` - App update notifications
-  - `shared/`, `ui/`, `icons/`, `footer/` - Shared components
-- `hooks/useSettings.ts` - Settings state management hook
-- `stores/settingsStore.ts` - Zustand store for settings
-- `bindings.ts` - Auto-generated Tauri type bindings (via tauri-specta)
-- `overlay/` - Recording overlay window entry point
-- `lib/notices.ts` - Maps each notice code to its text
-- `stores/noticeStore.ts` - The one place notices are handled: what's active and what's on screen
-- `components/notices/NoticePanel.tsx` - The one place notices are drawn, as a toast or the full list
-- `lib/types.ts` - Shared TypeScript type definitions
+## Test it yourself
 
-### Key Architecture Patterns
+Test every change yourself, end to end, before asking Robin to try it: in
+Sokki Test (test mode, off-screen window) or the fake app
+(`tests/fake-app.ts`); the installed app only after the release manager has
+installed the release. When a change can't be tested without a person yet,
+first build what's missing (a test mode, a CLI command, a log line, a
+fixture). Background first, front-window tests on a hidden display with
+backstage, the night run only for what that can't do:
+`.claude/rules/testing.md`.
 
-**Manager Pattern:** Core functionality organized into managers (Audio, Model, Transcription) initialized at startup and managed via Tauri state.
+## User docs follow the product
 
-**Command-Event Architecture:** Frontend → Backend via Tauri commands; Backend → Frontend via events.
+A change users can notice (platform, command, setting, default, limit,
+model) updates, in the same branch, every place that describes it, images
+and videos included. Robin (2026-12-12): "dass alle docs (sokki CLI, docs,
+github, website, etc) up to date sind." The list of places and the website
+rules: `.claude/rules/user-docs.md`.
 
-**Pipeline Processing:** Audio → VAD → Whisper/Parakeet → Text output → Clipboard/Paste
+## Product rules
 
-**State Flow:** Zustand → Tauri Command → Rust State → Persistence (tauri-plugin-store)
+**Every action feels instant.** Robin: "Any action the user takes, should
+feel as instant as possible."
 
-### Technology Stack
+- Show the result at once (button state, pill, list), then do the slow work
+  in the background. The UI never waits for a model, processing, a lock or
+  the main thread.
+- Recording outranks everything: starting and stopping a meeting take effect
+  immediately, also while another meeting is being processed (measured
+  31–35 ms from click to recording, 7c1a1311).
+- Log how long an action takes from click to visible result; a slow one is a
+  bug (past cases: ea7f823a, 7c1a1311).
 
-**Core Libraries:**
+**Sokki does the step itself.** For every feature that ends in an action
+(sending a mail, posting, sharing, inviting). Robin (2026-11-24): "weniger von
+diesem der Mensch muss abschicken: Das macht NIEMAND."
 
-- `transcribe-cpp` - Local speech recognition (Whisper, Parakeet, Moonshine, SenseVoice, etc.; GGML/GGUF) with GPU acceleration
-- `sokki-recorder` (`crates/sokki-recorder`) - Microphone capture: device selection, resampling to 16 kHz, failure detection
-- `transcribe-cpp` (Silero VAD v6, CPU-only, in-process) / `earshot` - Voice Activity Detection
-- `rdev` - Global keyboard shortcuts
-- `rodio` - Audio playback for feedback sounds
+- Sokki does the action. The user's part is one opt-in (a switch, a
+  permission, a sign-in), not a step repeated every time. A draft, a copy
+  button or "paste it yourself" is not a design.
+- When an obstacle comes up (permission, app review, law, missing API), work
+  out exactly what it takes before ruling anything out; then build the
+  automatic path and handle the obstacle in the design.
+- A manual step stays only where the law or a platform requires a person,
+  then as one click inside Sokki. Name the source that requires it.
 
-### Application Flow
+**As few rules as possible.** Add a rule, heuristic or threshold only when a
+real recording shows it is needed. Code for a rule that hasn't fixed a real
+case stays in but switched off, with a note saying so (example:
+`DiarizeConfig::merge_similarity`).
 
-1. **Initialization:** App starts minimized to tray, loads settings, initializes managers
-2. **Model Setup:** First-run downloads preferred Whisper model (Small/Medium/Turbo/Large)
-3. **Recording:** Global shortcut triggers audio recording with VAD filtering
-4. **Processing:** Audio sent to Whisper model for transcription
-5. **Output:** Text pasted to active application via system clipboard
+## Design, notices, evals: the one-line versions
 
-### Settings System
+- A new screen design comes as four versions side by side on the design
+  canvas, the pick marked "Empfehlung"; the canvas shows only what ships.
+  Before designing or publishing boards: `.claude/rules/ui-design.md`.
+- A failure the user isn't looking at is reported only with
+  `notices::raise` (codes, never display strings; no new event, toast or
+  popup); when the source next succeeds, `notices::clear` comes before any
+  new raise for that session: `.claude/rules/notices.md`.
+- Eval data stays in `$SOKKI_EVALS`, never in the repo; every run is
+  written up in `docs/research/`: `.claude/rules/evals.md`.
 
-Settings are stored using Tauri's store plugin with reactive updates:
+## Code style and commits
 
-- Keyboard shortcuts (configurable, supports push-to-talk)
-- Audio devices (microphone/output selection)
-- Model preferences (Small/Medium/Turbo/Large Whisper variants)
-- Audio feedback and translation options
+- Rust: `cargo fmt` and `cargo clippy` before committing; handle errors
+  explicitly (no `unwrap` in production); doc comments on public APIs.
+- TypeScript/React: strict TypeScript, no `any`; functional components with
+  hooks; Tailwind; path alias `@/` → `./src/`. Every user-facing string goes
+  through i18next (ESLint enforces it).
+- Commits: conventional prefixes (`feat:`, `fix:`, `docs:`, `refactor:`,
+  `chore:`); the message says _why_.
+- **Mandatory:** before opening a PR, issue or discussion, read and follow
+  its template strictly, also the parts that look ceremonial (checklists,
+  the AI Assistance disclosure) ([`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md),
+  every section; leave a TODO for a "Human Written Description", never invent
+  the contributor's voice). Issues: github.com/feynnon/sokki/issues.
+  Translations: [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
+  Workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-### Single Instance Architecture
+## Rules by area
 
-The app enforces single instance behavior — launching when already running brings the settings window to front rather than creating a new process. Remote control flags (`--toggle-transcription`, etc.) work by launching a second instance that sends args to the running instance via `tauri_plugin_single_instance`, then exits.
+Read the file before you edit its paths (Claude Code loads it by itself).
 
-## Design norms
-
-UI work follows `docs/design/` (index: `docs/design/README.md`): showing
-shortcuts (`shortcuts.md`) and announcing meeting events
-(`meeting-events.md`). Read the file before designing or changing a surface
-it covers; a change that departs from it updates the file in the same
-commit, with the decision and its date.
-
-## Error notices
-
-`notices::raise` is the one way to report a failure that happens while the user isn't looking at the settings window. Don't add a new event, toast or overlay state for one. A new error should take a few lines and need no new UI.
-
-**Adding a new error:**
-
-1. Add a `NoticeCode` in `src-tauri/src/notices.rs`, with its level in `NoticeCode::level` and its title in `NoticeCode::tray_title`. **Error** means nothing came out, or Sokki can't do its job. **Warning** means the user got a result, but not the one they set up.
-2. Add the title as `errors.<name>Title` in `src/i18n/locales/en/translation.json`, in Title Case and using the app's terms, then add the key to the other locales (`bun run check:translations` fails otherwise). The `Title` suffix is what makes `build.rs` give the tray `strings.<name>_title`. A dictation title has to fit the overlay pill, at most 215px of 12px text.
-3. Map the code to its title and optional explanation in `NOTICE_DISPLAY` in `src/lib/notices.ts`. TypeScript won't compile until you do.
-4. Call `notices::raise` where the failure happens, and regenerate `bindings.ts` by running the app in debug:
-
-```rust
-notices::raise(
-    app,
-    Notice::new(NoticeCode::PasteFailed, NoticeSource::Dictation),
-);
-```
-
-**Rules:**
-
-- A notice whose problem one click ends carries that click: `.with_fix(app, Some(Fix::…))` (`src-tauri/src/fix.rs`), drawn as one button by `FixButton` (`src/lib/fix.tsx`). Never write "in Settings" into its text; `scripts/check-fix-in-place.ts` (merge gate) fails on that (`docs/design/fix-in-place.md`).
-- Rust sends codes, never display strings. Use `with_detail` for what only Rust knows, such as a model name or a raw error.
-- Sokki keeps one notice per `NoticeSource`, and a newer one replaces it. A notice ends when its source next succeeds or when the user dismisses it (the X in the window's list). When a source next succeeds, call `notices::clear` before raising anything about that session, or the clear wipes the session's own notice.
-- A message from the frontend goes through `notify` in `stores/noticeStore.ts`, the app's only toast. Without a `key` it's a click's result and ends with its pop-up, such as a failed copy. With one it stays in the window's list of notices until dismissed or cleared, such as a file Sokki can't read. It's text the frontend already translated, so it needs no `NoticeCode`, and it doesn't show in the tray.
-- A dictation notice replaces the overlay, so call `raise` instead of hiding the overlay. If a newer session owns the overlay by then, call `raise_without_overlay`.
-- A raised notice pops up in the window as a toast. Its X dismisses the notice; otherwise the toast times out and the notice stays in the tray menu, whose line opens the window with the list of notices. During onboarding it pops up below the top bar. Only dictation notices show on the overlay.
-
-## Internationalization (i18n)
-
-All user-facing strings must use i18next translations. ESLint enforces this (no hardcoded strings in JSX).
-
-**Adding new text:**
-
-1. Add key to `src/i18n/locales/en/translation.json`
-2. Use in component: `const { t } = useTranslation(); t('key.path')`
-
-**File structure:**
-
-```
-src/i18n/
-├── index.ts           # i18n setup
-├── languages.ts       # Language metadata
-└── locales/
-    ├── en/translation.json  # English (source)
-    ├── de/, es/, fr/, ja/, ru/, zh/, ...
-    └── ...
-```
-
-For translation contribution guidelines, see [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
-
-## Code Style
-
-**Rust:**
-
-- Run `cargo fmt` and `cargo clippy` before committing
-- Handle errors explicitly (avoid unwrap in production)
-- Use descriptive names, add doc comments for public APIs
-
-**TypeScript/React:**
-
-- Strict TypeScript, avoid `any` types
-- Functional components with hooks
-- Tailwind CSS for styling
-- Path aliases: `@/` → `./src/`
-
-## CLI Parameters
-
-All of Sokki's command lines (the `sokki` script with `transcribe`, `ask` and `config`, the app's flags, Linux): [CLI.md](CLI.md).
-
-Sokki supports command-line parameters on all platforms for integration with scripts, window managers, and autostart configurations.
-
-**Implementation:** `cli.rs` (definitions), `main.rs` (parsing), `lib.rs` (applying), `signal_handle.rs` (shared logic)
-
-| Flag                     | Description                                                |
-| ------------------------ | ---------------------------------------------------------- |
-| `--toggle-transcription` | Toggle recording on/off on a running instance              |
-| `--toggle-post-process`  | Toggle recording with post-processing on/off               |
-| `--cancel`               | Cancel the current operation on a running instance         |
-| `--start-hidden`         | Launch without showing the main window (tray icon visible) |
-| `--no-tray`              | Launch without system tray (closing window quits the app)  |
-| `--debug`                | Enable debug mode with verbose (Trace) logging             |
-
-**Key design decisions:**
-
-- CLI flags are runtime-only overrides — they do NOT modify persisted settings
-- Remote control flags work via `tauri_plugin_single_instance`: second instance sends args, then exits
-- `send_transcription_input()` in `signal_handle.rs` is shared between signal handlers and CLI
-
-## Debug Mode
-
-Access debug features: `Cmd+Shift+D` (macOS) or `Ctrl+Shift+D` (Windows/Linux)
-
-## Platform Notes
-
-- **macOS**: Metal acceleration, accessibility permissions required for keyboard shortcuts
-- **Windows**: Vulkan acceleration, code signing. Implicit Vulkan layers (overlays, capture hooks) are disabled for the Sokki process via `VK_LOADER_LAYERS_DISABLE=~implicit~` set in `main.rs`; opt out with `SOKKI_KEEP_VULKAN_IMPLICIT_LAYERS=1` or by setting `VK_LOADER_LAYERS_DISABLE` yourself
-- **Linux**: OpenBLAS + Vulkan, limited Wayland support, overlay uses GTK layer shell (disable with `SOKKI_NO_GTK_LAYER_SHELL=1`)
-- **Nix/NixOS**: the Nix package sets `SOKKI_DISABLE_UPDATER=1` to force-disable the self-updater at runtime without touching the persisted setting (self-update can't work against an immutable `/nix/store`)
-
-## Troubleshooting
-
-See the [Troubleshooting](README.md#troubleshooting) section in README.md.
-
-## GitHub workflow for AI coding assistants
-
-**MANDATORY. Before opening any PR, issue, or discussion in this repo: you MUST read the relevant template file and follow it strictly.** That includes sections that look "ceremonial" — checklists, AI Assistance disclosures, "Human Written Description". A generic Summary/Test-plan layout is not acceptable.
-
-- **Opening a PR:** Read [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md). Every section listed there is mandatory. If a section requires a human-written paragraph (e.g. "Human Written Description"), leave a clear TODO placeholder and ask the human contributor to fill it in — do not invent their voice.
-- **Opening an issue:** [github.com/feynnon/sokki/issues](https://github.com/feynnon/sokki/issues), for bugs and feature requests alike.
-- **Translations:** Follow [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
-- **Full contributor workflow:** [CONTRIBUTING.md](CONTRIBUTING.md).
-
-**Commits:** Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`). Focus the message on _why_, not _what_.
+| File in `.claude/rules/` | Paths                                                 | What it holds                                                             |
+| ------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------- |
+| `desktop-app.md`         | `src-tauri/`, `src/`                                  | The app's structure, patterns, CLI flags, single instance, platform notes |
+| `notices.md`             | notices and fixes (Rust and TS)                       | How to report an error: `notices::raise`, codes, titles, one fix button   |
+| `ui-design.md`           | `src/`, `website/`, `docs/design/`, `tests/*.spec.ts` | Design norms, the design canvas, screenshots                              |
+| `testing.md`             | code and tests                                        | Background tests, backstage, the night run                                |
+| `building.md`            | `src-tauri/`, `crates/`, build scripts                | Test-app builds, profiles, build-slot                                     |
+| `evals.md`               | eval scripts, `docs/evals.md`, `docs/research/`       | Where eval data lives and how runs are written up                         |
+| `user-docs.md`           | docs, website, settings, CLI                          | Every place a user-visible change must update                             |

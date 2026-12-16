@@ -54,6 +54,12 @@ r["notices"] = ",".join(notices) or "none"
 
 if target == "claude":
     screen = read(os.path.join(out, "screen-claude.txt")) or ""
+    if not screen.strip():
+        # Reading the window through Accessibility came back empty in runs 5
+        # and 9; the terminal's own output (script(1)) holds what Claude Code
+        # drew, escape codes stripped.
+        raw = read(os.path.join(out, "typescript-claude")) or ""
+        screen = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[\]P^_].*?(?:\x07|\x1b\\)|\x1b.", " ", raw)
     got = set(words(screen))
     hit = sum(1 for w in want if w in got)
     placeholder = re.search(r"Pasted text #\d+ \+(\d+) lines", screen)

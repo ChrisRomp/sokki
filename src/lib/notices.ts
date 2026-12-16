@@ -15,7 +15,7 @@ interface NoticeDisplay {
   keyDetails?: readonly string[];
 }
 
-// See "Error notices" in AGENTS.md for how to add a code.
+// See .claude/rules/notices.md for how to add a code.
 const NOTICE_DISPLAY: Record<NoticeCode, NoticeDisplay> = {
   TranscriptionFailed: {
     title: "errors.transcriptionFailedTitle",

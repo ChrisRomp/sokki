@@ -96,7 +96,7 @@ Dropped: A (the sidebar would grow with every folder; ~19 folders at depth 4 pus
 - First entry: a suggestion, the folder that holds the last meeting with the same people (from the attendee list; no language model).
 - A meeting started from a note ("Aufnahme starten") stays in that note's folder, as the note becomes the meeting.
 - Dragging in the tree also moves.
-- Open: whether Sokki files a meeting itself when the suggestion is clear (CLAUDE.md "Sokki does the step itself"), showing "Abgelegt in Gartenhaus · ändern". Per "As few rules as possible" this stays a suggestion until real meetings show the suggestion is right most of the time.
+- Open: whether Sokki files a meeting itself when the suggestion is clear (AGENTS.md "Sokki does the step itself"), showing "Abgelegt in Gartenhaus · ändern". Per "As few rules as possible" this stays a suggestion until real meetings show the suggestion is right most of the time.
 
 **Meeting tags, folder as primary tag (Robin, 2026-12-02):** "jedes Meeting [soll] schon tags vorgeschlagen bekommen, basierend auf 1. Speaker die dabei waren 2. Themen die angesprochen wurden … leicht umzutaggen … der Ordner selber ist sowas wie das primäre tag". This replaces the separate open question "suggest or file automatically".
 
@@ -135,7 +135,7 @@ Sources for this part:
 
 **Built (2026-12-02, branch `t3/notizraum-obsidian-ersetzen`):** the build scope above, as described in MEETINGS.md "The notes space". Choices made while building, each the smallest that does the job:
 
-- **Folder default:** the Obsidian vault opened last (Obsidian's own `obsidian.json`), else `~/Documents/Notizen`; kept in `notes_space_dir` once chosen, so the space never moves by itself. Reason: Robin's words "in Sokki in Obsidian reinschlüpfen" and "Sokki does the step itself" (CLAUDE.md); a person without Obsidian gets a fresh folder. Test mode uses a folder inside the test app's data folder, never a real vault.
+- **Folder default:** the Obsidian vault opened last (Obsidian's own `obsidian.json`), else `~/Documents/Notizen`; kept in `notes_space_dir` once chosen, so the space never moves by itself. Reason: Robin's words "in Sokki in Obsidian reinschlüpfen" and "Sokki does the step itself" (AGENTS.md); a person without Obsidian gets a fresh folder. Test mode uses a folder inside the test app's data folder, never a real vault.
 - **Watcher by polling** (0.7 s, `sokki_vault::Watcher`), not FSEvents: no new dependency, works the same on iCloud Drive and network shares, and needs no permission. One look at 1,000 notes in 20 folders stays far under the test's 500 ms bound (`polls_a_large_vault_quickly`).
 - **Index in memory**, rebuilt from the files when the space opens; not written to `index.sqlite` yet, so Sokki's own ⌘K search (meetings, dictations) doesn't find vault notes. That is stage 2/3 ("one local workspace").
 - **Delete** moves to the folder's `.trash`, where Obsidian keeps its own deleted files.
