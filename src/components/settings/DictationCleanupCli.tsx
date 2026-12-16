@@ -19,7 +19,13 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
   React.memo(({ descriptionMode = "inline", grouped = false }) => {
     const { t } = useTranslation();
     const { getSetting, updateSetting, isUpdating } = useSettings();
-    const { found } = useFoundClis();
+    const meetingsSettings = getSetting("meetings");
+    const meetingsProvider = meetingsSettings?.llm_provider ?? "";
+    const meetingsCliPath = (meetingsSettings?.cli_path ?? "").trim();
+    const { found } = useFoundClis(
+      true,
+      meetingsCliPath ? `${meetingsProvider}|${meetingsCliPath}` : "",
+    );
     // No built-in model (Intel Macs): nothing cleans when the CLI fails.
     const none = useNoBuiltinModel() === true;
     const cleanup = getSetting("dictation_cleanup_enabled") ?? true;
@@ -38,6 +44,7 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
         ? rawProvider
         : null;
     const pinnedMissing =
+      found !== null &&
       enabled &&
       explicitProvider !== null &&
       !installed.some((c) => c.provider === explicitProvider);
@@ -50,7 +57,6 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
     if (!cleanup || (choices.length === 0 && !pinnedMissing)) {
       return null;
     }
-    const meetingsProvider = getSetting("meetings")?.llm_provider ?? "";
     const preferredOrder =
       meetingsProvider === "copilot_cli"
         ? (["copilot_cli", "claude_cli"] as const)

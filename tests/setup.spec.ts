@@ -426,6 +426,40 @@ test.describe("Models: speech and meeting notes on one screen", () => {
     expect(await calls(page)).not.toContain("pull_meeting_llm");
   });
 
+  test("Intel Mac: failed provider save stops onboarding from enabling CLI dictation cleanup", async ({
+    page,
+  }) => {
+    await at(page, "model", {
+      builtin: "unavailable",
+      clis: [
+        {
+          provider: "copilot_cli",
+          path: "/opt/homebrew/bin/copilot",
+          logged_in: true,
+        },
+      ],
+      extra: {
+        change_dictation_cleanup_cli_provider_setting: {
+          __throw: "failed to write provider",
+        },
+      },
+    });
+    await page.getByRole("radio", { name: /GitHub Copilot/ }).click();
+    await page.getByRole("button", { name: /herunterladen|Weiter/ }).click();
+    await expect
+      .poll(
+        async () =>
+          await args(page, "change_dictation_cleanup_cli_provider_setting"),
+      )
+      .toEqual([{ provider: "copilot_cli" }]);
+    await expect
+      .poll(async () => await calls(page))
+      .toContain("get_app_settings");
+    expect(
+      await args(page, "change_dictation_cleanup_cli_setting"),
+    ).toHaveLength(0);
+  });
+
   test("Intel Mac, set up later: nothing is sent anywhere", async ({
     page,
   }) => {

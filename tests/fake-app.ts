@@ -1993,6 +1993,8 @@ export async function open(page: Page, s: Scenario) {
           if (s.extra && cmd in s.extra) {
             const v = s.extra[cmd] as any;
             if (v && typeof v === "object" && "__throw" in v) throw v.__throw;
+            if (v && typeof v === "object" && "__pending" in v)
+              return new Promise(() => {});
             return v;
           }
           const f = answers[cmd];

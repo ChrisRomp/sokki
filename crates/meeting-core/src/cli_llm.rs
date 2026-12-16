@@ -1638,6 +1638,12 @@ impl WarmCopilot {
         self.client.force_close(drain);
     }
 
+    /// Returns `true` if this handle has not finished shutting down every
+    /// subprocess it spawned.
+    pub fn has_live_process(&self) -> bool {
+        self.client.has_live_process()
+    }
+
     /// Binary path this warm client targets.
     pub fn binary(&self) -> &Path {
         &self.binary

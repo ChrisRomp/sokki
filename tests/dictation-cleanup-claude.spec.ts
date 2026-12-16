@@ -231,4 +231,22 @@ test("when Claude is installed but signed out and Copilot is signed in, enabling
     "change_dictation_cleanup_cli_provider_setting",
   );
   expect(switchedProvider.at(-1)[1]).toEqual({ provider: "copilot_cli" });
+
+  // Case 5: while CLI discovery is still loading (`found === null`), do not flash
+  // the unavailable / not-installed state for an enabled pinned provider.
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    appSettings: {
+      dictation_cleanup_cli: true,
+      dictation_cleanup_cli_provider: "copilot_cli",
+    },
+    extra: {
+      find_llm_clis: { __pending: true },
+    },
+  });
+  await expect(page.getByText("Clean up dictations")).toBeVisible();
+  await expect(page.getByText(/is not installed on this Mac/)).toHaveCount(0);
+  await expect(page.getByLabel("CLI for dictation cleanup")).toHaveCount(0);
 });

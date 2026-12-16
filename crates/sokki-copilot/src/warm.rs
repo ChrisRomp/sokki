@@ -60,14 +60,29 @@ impl WarmInner {
     fn track_retired(&self, live: &Arc<LiveClient>) {
         if let Ok(mut list) = self.retired.lock() {
             list.retain(|w| w.strong_count() > 0);
-            list.push(Arc::downgrade(live));
+            if !list.iter().any(|w| {
+                w.upgrade()
+                    .is_some_and(|existing| Arc::ptr_eq(&existing, live))
+            }) {
+                list.push(Arc::downgrade(live));
+            }
         }
     }
 
-    fn drain_retired(&self) -> Vec<Arc<LiveClient>> {
+    fn take_and_retire_locked(
+        &self,
+        slot: &mut Option<Arc<LiveClient>>,
+    ) -> Option<Arc<LiveClient>> {
+        let live = slot.take()?;
+        self.track_retired(&live);
+        Some(live)
+    }
+
+    fn snapshot_retired(&self) -> Vec<Arc<LiveClient>> {
         let mut out = Vec::new();
         if let Ok(mut list) = self.retired.lock() {
-            for w in list.drain(..) {
+            list.retain(|w| w.strong_count() > 0);
+            for w in list.iter() {
                 if let Some(live) = w.upgrade() {
                     if !out.iter().any(|existing| Arc::ptr_eq(existing, &live)) {
                         out.push(live);
@@ -76,6 +91,15 @@ impl WarmInner {
             }
         }
         out
+    }
+
+    fn has_live_retired(&self) -> bool {
+        if let Ok(mut list) = self.retired.lock() {
+            list.retain(|w| w.strong_count() > 0);
+            !list.is_empty()
+        } else {
+            true
+        }
     }
 }
 
@@ -230,6 +254,7 @@ impl WarmClient {
             match spawn_live(&inner, STARTUP_TIMEOUT).await {
                 Ok(live) => {
                     if inner.closed.load(Ordering::Acquire) {
+                        inner.track_retired(&live);
                         drop(slot);
                         live.shutdown().await;
                         return;
@@ -273,9 +298,11 @@ impl WarmClient {
         };
         let inner = Arc::clone(&self.inner);
         rt.block_on(async move {
-            let live = inner.state.lock().await.take();
+            let live = {
+                let mut slot = inner.state.lock().await;
+                inner.take_and_retire_locked(&mut slot)
+            };
             if let Some(live) = live {
-                inner.track_retired(&live);
                 retire_live(live).await;
             }
         });
@@ -296,13 +323,15 @@ impl WarmClient {
         rt.block_on(async move {
             let mut clients = Vec::new();
             // Acquiring `state` waits for any in-flight `spawn_live` (which
-            // reacts to `cancel_tx` immediately and drops its ChildGuard).
-            if let Ok(mut slot) = tokio::time::timeout(drain, inner.state.lock()).await {
-                if let Some(live) = slot.take() {
+            // reacts to `cancel_tx` immediately and drops its ChildGuard) or
+            // any concurrent retirement publishing into `retired`.
+            let lock_wait = drain.max(Duration::from_millis(250));
+            if let Ok(mut slot) = tokio::time::timeout(lock_wait, inner.state.lock()).await {
+                if let Some(live) = inner.take_and_retire_locked(&mut slot) {
                     clients.push(live);
                 }
             }
-            for live in inner.drain_retired() {
+            for live in inner.snapshot_retired() {
                 if !clients.iter().any(|existing| Arc::ptr_eq(existing, &live)) {
                     clients.push(live);
                 }
@@ -320,6 +349,23 @@ impl WarmClient {
                 live.force_shutdown().await;
             }
         });
+    }
+
+    /// Returns `true` if this handle is still open or still has any active,
+    /// starting, or shutting-down subprocess.
+    pub fn has_live_process(&self) -> bool {
+        if !self.inner.closed.load(Ordering::Acquire) {
+            return true;
+        }
+        match self.inner.state.try_lock() {
+            Ok(slot) => {
+                if slot.is_some() {
+                    return true;
+                }
+            }
+            Err(_) => return true,
+        }
+        self.inner.has_live_retired()
     }
 
     /// Path to the configured `copilot` binary.
@@ -340,9 +386,11 @@ impl Drop for WarmClient {
         let inner = Arc::clone(&self.inner);
         if let Ok(rt) = crate::runtime() {
             rt.spawn(async move {
-                let live = inner.state.lock().await.take();
+                let live = {
+                    let mut slot = inner.state.lock().await;
+                    inner.take_and_retire_locked(&mut slot)
+                };
                 if let Some(live) = live {
-                    inner.track_retired(&live);
                     retire_live(live).await;
                 }
             });
@@ -457,11 +505,10 @@ fn ensure_reaper(inner: Arc<WarmInner>) {
             tokio::time::sleep(poll).await;
             let mut slot = inner.state.lock().await;
             if inner.closed.load(Ordering::Acquire) {
-                let live = slot.take();
+                let live = inner.take_and_retire_locked(&mut slot);
                 inner.reaper_running.store(false, Ordering::Release);
                 drop(slot);
                 if let Some(live) = live {
-                    inner.track_retired(&live);
                     retire_live(live).await;
                 }
                 return;
@@ -471,12 +518,11 @@ fn ensure_reaper(inner: Arc<WarmInner>) {
                 return;
             };
             if live.active.load(Ordering::Acquire) == 0 && live.idle_elapsed() >= inner.idle_ttl {
-                let stale = slot.take();
+                let stale = inner.take_and_retire_locked(&mut slot);
                 inner.reaper_running.store(false, Ordering::Release);
                 drop(slot);
                 if let Some(stale) = stale {
                     log::debug!("copilot warm server idle timeout; shutting down");
-                    inner.track_retired(&stale);
                     retire_live(stale).await;
                 }
                 return;
@@ -514,6 +560,7 @@ async fn acquire_live(
         remaining_or_timeout(deadline, "copilot server startup timed out")?.min(STARTUP_TIMEOUT);
     let live = spawn_live(inner, startup_budget).await?;
     if inner.closed.load(Ordering::Acquire) {
+        inner.track_retired(&live);
         drop(slot);
         live.shutdown().await;
         return Err(CopilotError::new(
@@ -532,13 +579,12 @@ async fn evict_if_same(inner: &Arc<WarmInner>, dead: &Arc<LiveClient>) {
     let removed = {
         let mut slot = inner.state.lock().await;
         if slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, dead)) {
-            slot.take()
+            inner.take_and_retire_locked(&mut slot)
         } else {
             None
         }
     };
     if let Some(removed) = removed {
-        inner.track_retired(&removed);
         retire_live(removed).await;
     }
 }
@@ -1334,6 +1380,117 @@ while True:
         );
         let res = req_thread.join().unwrap();
         assert!(res.is_err(), "in-flight turn should fail after force_close");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn force_close_terminates_client_retired_by_close_while_active() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-warm-retired-force-close-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let entered_file = dir.join("entered.flag");
+        let bin = dir.join("mock-copilot-retired");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+with open({meta_file:?}, "w", encoding="utf-8") as f:
+    json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        open({entered_file:?}, "w").close()
+        time.sleep(30)
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+            entered_file = entered_file.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = Arc::new(WarmClient::new(&bin, "", None, Duration::from_secs(30)));
+        let warm_bg = Arc::clone(&warm);
+        let req_thread =
+            std::thread::spawn(move || warm_bg.ask("sys", "hang", Duration::from_secs(20)));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(entered_file.exists(), "in-flight turn never reached server");
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let pid = meta["pid"].as_u64().unwrap() as u32;
+        let cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+
+        // `close()` retires the live client without killing it while the turn is active.
+        warm.close();
+        assert!(
+            warm.has_live_process(),
+            "retired client with active turn must still report a live process"
+        );
+
+        // `force_close()` must still find that retired client and synchronously tear it down.
+        warm.force_close(Duration::from_millis(80));
+        assert_pid_dead_sync(pid, "retired then force-closed child");
+        assert!(
+            !cwd.exists(),
+            "force_close must remove retired client's scratch dir before returning"
+        );
+        let res = req_thread.join().unwrap();
+        assert!(res.is_err());
+
+        let stop_deadline = Instant::now() + Duration::from_secs(2);
+        while warm.has_live_process() && Instant::now() < stop_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !warm.has_live_process(),
+            "handle must report no live processes once teardown completes"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

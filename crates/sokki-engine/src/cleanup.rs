@@ -1117,6 +1117,15 @@ impl StepModel {
     }
 }
 
+#[derive(Default)]
+struct CopilotPool {
+    current: Option<(PathBuf, String, Arc<cli_llm::WarmCopilot>)>,
+    /// Previously replaced or stopped handles whose graceful `close()` may
+    /// still be draining an active turn. Retained until their subprocess exits
+    /// so `stop_copilot_sync()` can force-close them before app exit.
+    retiring: Vec<Arc<cli_llm::WarmCopilot>>,
+}
+
 /// Keeps the cleanup model's server running while dictations need it, and
 /// stops it after `idle` without one, which frees its memory.
 pub struct Engine {
@@ -1124,9 +1133,9 @@ pub struct Engine {
     idle: Duration,
     state: Mutex<EngineState>,
     changed: Condvar,
-    /// Shared warm GitHub Copilot SDK server for dictation cleanup and writing
-    /// mode, keyed by `(binary, model)`.
-    copilot: Mutex<Option<(PathBuf, String, Arc<cli_llm::WarmCopilot>)>>,
+    /// Shared warm GitHub Copilot SDK server pool for dictation cleanup and
+    /// writing mode, keyed by `(binary, model)`.
+    copilot: Mutex<CopilotPool>,
 }
 
 #[derive(Default)]
@@ -1149,7 +1158,7 @@ impl Engine {
             idle,
             state: Mutex::new(EngineState::default()),
             changed: Condvar::new(),
-            copilot: Mutex::new(None),
+            copilot: Mutex::new(CopilotPool::default()),
         })
     }
 
@@ -1158,22 +1167,26 @@ impl Engine {
     /// dictations and writing mode turns.
     pub fn warm_copilot(&self, binary: &std::path::Path, model: &str) -> Arc<cli_llm::WarmCopilot> {
         let model = model.trim();
-        let mut slot = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((b, m, warm)) = slot.as_ref() {
+        let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+        pool.retiring.retain(|w| w.has_live_process());
+        if let Some((b, m, warm)) = pool.current.as_ref() {
             if b == binary && m == model {
                 let warm = Arc::clone(warm);
-                drop(slot);
+                drop(pool);
                 warm.prime();
                 return warm;
             }
         }
-        let prev = slot.take().map(|(_, _, w)| w);
+        let prev = pool.current.take().map(|(_, _, w)| w);
+        if let Some(ref old) = prev {
+            pool.retiring.push(Arc::clone(old));
+        }
         let warm = Arc::new(cli_llm::WarmCopilot::new(
             binary.to_path_buf(),
             model.to_string(),
         ));
-        *slot = Some((binary.to_path_buf(), model.to_string(), Arc::clone(&warm)));
-        drop(slot);
+        pool.current = Some((binary.to_path_buf(), model.to_string(), Arc::clone(&warm)));
+        drop(pool);
         if let Some(old) = prev {
             let _ = std::thread::Builder::new()
                 .name("cleanup-copilot-stop".into())
@@ -1185,28 +1198,38 @@ impl Engine {
 
     /// Stops any warm GitHub Copilot server in the background.
     pub fn stop_copilot(&self) {
-        if let Some((_, _, old)) = self
-            .copilot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
+        let prev = {
+            let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+            pool.retiring.retain(|w| w.has_live_process());
+            let prev = pool.current.take().map(|(_, _, w)| w);
+            if let Some(ref old) = prev {
+                pool.retiring.push(Arc::clone(old));
+            }
+            prev
+        };
+        if let Some(old) = prev {
             let _ = std::thread::Builder::new()
                 .name("cleanup-copilot-stop".into())
                 .spawn(move || old.close());
         }
     }
 
-    /// Synchronously stops any warm GitHub Copilot server and waits for its
-    /// child process tree and scratch directory to clean up. Use on app exit.
+    /// Synchronously stops every live or retiring warm GitHub Copilot server
+    /// and waits for every child process tree and scratch directory to clean
+    /// up. Use on app exit.
     pub fn stop_copilot_sync(&self) {
-        if let Some((_, _, old)) = self
-            .copilot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            old.force_close(Duration::from_millis(500));
+        let handles = {
+            let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+            let mut all = std::mem::take(&mut pool.retiring);
+            if let Some((_, _, cur)) = pool.current.take() {
+                all.push(cur);
+            }
+            all
+        };
+        let deadline = Instant::now() + Duration::from_millis(500);
+        for handle in handles {
+            let drain = deadline.saturating_duration_since(Instant::now());
+            handle.force_close(drain);
         }
     }
 
@@ -2301,5 +2324,113 @@ mod tests {
         let r = session.finish("Hallo.", Duration::from_secs(5));
         assert!(r.is_err());
         assert!(t0.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_copilot_sync_terminates_retired_warm_handle_after_model_switch() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-engine-copilot-retired-exit-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let entered_file = dir.join("entered.flag");
+        let bin = dir.join("mock-copilot-engine");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+if not os.path.exists({meta_file:?}):
+    with open({meta_file:?}, "w", encoding="utf-8") as f:
+        json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": 4}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": 4, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        open({entered_file:?}, "w").close()
+        time.sleep(30)
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+            entered_file = entered_file.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let engine = Engine::new(llm::CLEANUP_MODEL, Duration::from_secs(30));
+        let engine_bg = Arc::clone(&engine);
+        let bin_bg = bin.clone();
+        let req = std::thread::spawn(move || {
+            engine_bg.ask_copilot(&bin_bg, "model-a", "sys", "hang", Duration::from_secs(20))
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            entered_file.exists(),
+            "first warm handle never started turn"
+        );
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let old_pid = meta["pid"].as_u64().unwrap() as i32;
+        let old_cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+
+        // Switching model replaces `current` and retires `model-a` while its turn is still active.
+        let _new_handle = engine.warm_copilot(&bin, "model-b");
+
+        // Exit teardown must synchronously kill both `model-b` and the retiring `model-a` handle.
+        engine.stop_copilot_sync();
+
+        let alive = unsafe { libc::kill(old_pid, 0) == 0 };
+        assert!(
+            !alive,
+            "stop_copilot_sync must kill retired handle's process (pid {old_pid})"
+        );
+        assert!(
+            !old_cwd.exists(),
+            "stop_copilot_sync must remove retired handle's scratch dir before returning"
+        );
+        let res = req.join().unwrap();
+        assert!(res.is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

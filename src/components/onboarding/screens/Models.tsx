@@ -138,10 +138,25 @@ export const ModelsStep: React.FC<ModelsProps> = ({
           (account.provider === "claude_cli" ||
             account.provider === "copilot_cli")
         ) {
-          await commands.changeDictationCleanupCliProviderSetting(
-            account.provider,
-          );
-          await commands.changeDictationCleanupCliSetting(true);
+          const providerResult =
+            await commands.changeDictationCleanupCliProviderSetting(
+              account.provider,
+            );
+          if (providerResult.status === "error") {
+            console.error(
+              "Failed to set the dictation cleanup provider",
+              providerResult.error,
+            );
+          } else {
+            const enableResult =
+              await commands.changeDictationCleanupCliSetting(true);
+            if (enableResult.status === "error") {
+              console.error(
+                "Failed to enable CLI dictation cleanup",
+                enableResult.error,
+              );
+            }
+          }
         }
         await refreshSettings();
       }

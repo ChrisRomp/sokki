@@ -61,23 +61,11 @@ fn cli_path_hint<'a>(
     settings: &'a crate::settings::AppSettings,
     kind: meeting_core::cli_llm::CliKind,
 ) -> &'a str {
-    let p = settings.meetings.cli_path.trim();
-    if p.is_empty() {
-        return "";
-    }
-    if llm::cli_kind(&settings.meetings.llm_provider) == Some(kind) {
-        return p;
-    }
-    let name = std::path::Path::new(p)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if name.contains(kind.binary()) {
-        p
-    } else {
-        ""
-    }
+    llm::cli_path_hint(
+        kind,
+        &settings.meetings.llm_provider,
+        &settings.meetings.cli_path,
+    )
 }
 
 fn resolve_cleanup_cli_kind(
