@@ -122,7 +122,13 @@ export function languageModelName(value: string, offLabel: string): string {
   const known = LANGUAGE_MODELS.find((o) => o.value === value);
   if (known) return `${known.name} · ${known.right}`;
   const [p, model] = value.split("|");
-  if (isCli(p)) return [CLI_INFO[p].name, model].filter(Boolean).join(" · ");
+  if (isCli(p)) {
+    const modelLabel =
+      p === "copilot_cli" && (!model || model === "auto")
+        ? "Copilot Fusion (Auto)"
+        : model;
+    return [CLI_INFO[p].name, modelLabel].filter(Boolean).join(" · ");
+  }
   return value.split("|").slice(1).join("|");
 }
 
@@ -440,7 +446,10 @@ export const LanguageModels: React.FC = () => {
   const accountRow = (
     o: Omit<(typeof ACCOUNT_MODELS)[number], "free"> & { free?: boolean },
   ) => {
-    const on = selected === o.value;
+    const on =
+      o.provider === "copilot_cli"
+        ? selectedProvider === "copilot_cli"
+        : selected === o.value;
     const c = found?.find((x) => x.provider === o.provider);
     const ready = c?.logged_in === true;
     return (
@@ -509,7 +518,7 @@ export const LanguageModels: React.FC = () => {
           <CliSelected
             provider={o.provider}
             model={m.cli_model}
-            showModels={false}
+            showModels={o.provider === "copilot_cli"}
             onModel={(model) => void choose(`${o.provider}|${model}`)}
             onSignedIn={() => void refreshClis()}
           />
@@ -521,7 +530,9 @@ export const LanguageModels: React.FC = () => {
   // config file) stays visible as its own row while it is picked.
   const [selP, ...selM] = selected.split("|");
   const extra =
-    isCli(selP) && !ACCOUNT_MODELS.some((o) => o.value === selected)
+    isCli(selP) &&
+    selP !== "copilot_cli" &&
+    !ACCOUNT_MODELS.some((o) => o.value === selected)
       ? {
           value: selected,
           provider: selP,

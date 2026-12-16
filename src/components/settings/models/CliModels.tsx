@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, Cloud, Cpu, Lock } from "lucide-react";
 import {
   commands,
   type ClaudeLogin,
+  type CopilotModelChoice,
   type FoundLlmCli,
   type LlmCliSetup,
   type LlmStatus,
@@ -45,12 +46,20 @@ export const CLI_INFO: Record<
     lineKey: "meetings.lm.cli.codexLine",
     models: [{ value: "", labelKey: "meetings.lm.cli.default" }],
   },
+  copilot_cli: {
+    name: "GitHub Copilot",
+    account: "GitHub Copilot",
+    vendor: "GitHub",
+    lineKey: "meetings.lm.cli.copilotLine",
+    models: [{ value: "", labelKey: "meetings.lm.cli.copilotAuto" }],
+  },
 };
 
 /** Sokki's default model per CLI (`default_cli_model`). */
 export const CLI_DEFAULT_MODEL: Record<string, string> = {
   claude_cli: "sonnet",
   codex_cli: "",
+  copilot_cli: "",
 };
 
 export const isCli = (provider: string) => provider in CLI_INFO;
@@ -412,6 +421,25 @@ export const ClaudeLogins: React.FC<{ logins: ClaudeLogin[] }> = ({
   );
 };
 
+/** Models available under the signed-in GitHub Copilot account
+ * (`list_copilot_models`). Cached for 5 minutes in the engine; spends no
+ * tokens. */
+export function useCopilotModels(enabled: boolean) {
+  const [models, setModels] = useState<CopilotModelChoice[] | null>(null);
+  const refresh = useCallback(
+    async (force = false) => {
+      if (!enabled) return;
+      const r = await commands.listCopilotModels(force);
+      setModels(r.status === "ok" ? (r.data ?? []) : []);
+    },
+    [enabled],
+  );
+  useEffect(() => {
+    void refresh(false);
+  }, [refresh]);
+  return { models, refresh };
+}
+
 /** Under the selected CLI: its model, what it writes, and its state, with
  * the sign-in one click away when it is signed out. */
 export const CliSelected: React.FC<{
@@ -431,12 +459,16 @@ export const CliSelected: React.FC<{
   const { logins, refresh: refreshLogins } = useClaudeLogins(
     provider === "claude_cli",
   );
+  const isCopilot = provider === "copilot_cli";
+  const { models: copilotModels, refresh: refreshCopilotModels } =
+    useCopilotModels(isCopilot && showModels);
   const several = (logins?.length ?? 0) > 1;
   const refresh = useCallback(async () => {
     void refreshLogins();
     const r = await commands.meetingLlmStatus(false);
     if (r.status === "ok") setStatus(r.data);
-  }, [refreshLogins]);
+    if (isCopilot && showModels) void refreshCopilotModels(false);
+  }, [refreshLogins, isCopilot, showModels, refreshCopilotModels]);
   useEffect(() => {
     void refresh();
   }, [provider, model, refresh]);
@@ -452,9 +484,48 @@ export const CliSelected: React.FC<{
 
   const state = status?.state;
   const current = model || CLI_DEFAULT_MODEL[provider];
+  const copilotChoices = (copilotModels ?? []).filter(
+    (m) => !m.is_auto && m.id !== "auto",
+  );
+  const selectedCopilotValue = current === "auto" ? "" : current;
+  const hasSelectedCopilot =
+    selectedCopilotValue === "" ||
+    copilotChoices.some((m) => m.id === selectedCopilotValue);
   return (
     <div className="ms-[46px] me-[14px] mt-[2px] mb-[10px] flex flex-col gap-[10px] text-small">
-      {showModels && info.models.length > 1 && (
+      {showModels &&
+        isCopilot &&
+        state !== "logged_out" &&
+        state !== "no_cli" && (
+          <div>
+            <label
+              htmlFor="copilot-model-select"
+              className="mb-[5px] block text-label text-ink-3"
+            >
+              {t("meetings.lm.cli.model")}
+            </label>
+            <select
+              id="copilot-model-select"
+              data-copilot-model-select
+              value={selectedCopilotValue}
+              onChange={(e) => onModel(e.target.value)}
+              className="max-w-full rounded-[8px] border border-line bg-background px-[10px] py-[5px] text-small text-text focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary"
+            >
+              <option value="">{t("meetings.lm.cli.copilotAuto")}</option>
+              {copilotChoices.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.name || opt.id}
+                </option>
+              ))}
+              {!hasSelectedCopilot && (
+                <option value={selectedCopilotValue}>
+                  {selectedCopilotValue}
+                </option>
+              )}
+            </select>
+          </div>
+        )}
+      {showModels && !isCopilot && info.models.length > 1 && (
         <div>
           <div className="mb-[5px] text-label text-ink-3">
             {t("meetings.lm.cli.model")}

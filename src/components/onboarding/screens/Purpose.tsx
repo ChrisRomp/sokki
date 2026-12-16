@@ -45,7 +45,7 @@ export const Purpose: React.FC<PurposeProps> = ({
   const { found } = useFoundClis();
   const cli =
     found?.find((c) => c.logged_in && c.provider === "claude_cli") ??
-    found?.find((c) => c.logged_in);
+    found?.find((c) => c.logged_in && c.provider === "codex_cli");
   const info = cli ? CLI_INFO[cli.provider] : undefined;
 
   const mic: Need = {

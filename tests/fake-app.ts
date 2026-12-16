@@ -1253,6 +1253,15 @@ export async function open(page: Page, s: Scenario) {
               ]),
             ),
           ),
+        list_copilot_models: () => [
+          { id: "auto", name: "Auto", is_auto: true },
+          {
+            id: "claude-sonnet-4.6",
+            name: "Claude Sonnet 4.6",
+            is_auto: false,
+          },
+          { id: "gpt-5.4", name: "GPT-5.4", is_auto: false },
+        ],
         // Installs (when missing) and signs in, like set_up_llm_cli: the
         // steps as events, then the CLI signed in; with a model, the notes
         // use it. `__setUpFails` makes it fail like a broken download.
@@ -1280,9 +1289,15 @@ export async function open(page: Page, s: Scenario) {
                 return;
               }
               if (!c) {
+                const bin =
+                  a.provider === "codex_cli"
+                    ? "codex"
+                    : a.provider === "copilot_cli"
+                      ? "copilot"
+                      : "claude";
                 c = {
                   provider: a.provider,
-                  path: `/Users/test/.local/bin/${a.provider === "codex_cli" ? "codex" : "claude"}`,
+                  path: `/Users/test/.local/bin/${bin}`,
                   logged_in: true,
                 };
                 clis.push(c);

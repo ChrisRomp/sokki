@@ -56,6 +56,16 @@ export const ACCOUNT_MODELS: {
     priceKey: "notesPaths.priceFree",
     free: true,
   },
+  {
+    value: "copilot_cli|",
+    provider: "copilot_cli",
+    model: "",
+    name: "Copilot Fusion (Auto)",
+    via: "GitHub Copilot",
+    plan: "GitHub Copilot",
+    priceKey: "notesPaths.priceFree",
+    free: true,
+  },
 ];
 
 /** A small mark beside a model's name: "Lokal", "Kostenlos", "Dein Abo".

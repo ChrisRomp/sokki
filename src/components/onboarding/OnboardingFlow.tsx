@@ -285,7 +285,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     const clis = (found.status === "ok" ? found.data : null) ?? [];
     const cli =
       clis.find((c) => c.logged_in && c.provider === "claude_cli") ??
-      clis.find((c) => c.logged_in);
+      clis.find((c) => c.logged_in && c.provider === "codex_cli");
     const agent = cli?.provider === "codex_cli" ? "codex" : "claude";
     if (picked.workflows && cli && !view.data.tasks.on)
       await commands.workflowsSetTasks(true, agent);
