@@ -10,7 +10,7 @@
 - **No `--json-schema` / `--output-schema` flag** (`--output-format json` emits JSONL session events, not schema-constrained assistant output).
 - **No lightweight `auth status` CLI subcommand** to check sign-in without spending tokens.
 
-The official Rust `copilot-sdk` crate (`v2.0.15`, `default-features = false`, so Cargo never downloads a CLI binary at build time) speaks JSON-RPC over stdio to the user's already-installed `copilot` CLI (`copilot --headless --stdio ...`) and provides every capability cleanly:
+The official Rust `copilot-sdk` crate (`v2.0.15`, `default-features = false`, so Cargo never downloads a CLI binary at build time) speaks JSON-RPC over stdio to the user's already-installed `copilot` CLI (`copilot --server --stdio ...`) and provides every capability cleanly:
 
 1. **Full system-prompt replacement** (`SystemMessageConfig::replace(system)`): Sokki's exact prompt is sent verbatim with zero coding-agent scaffolding.
 2. **Provider-native structured JSON output** (`response_schema` on `SendOptions`): passed as `response_format: { type: "json_schema", ... }` for the turn.

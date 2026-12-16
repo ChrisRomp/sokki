@@ -61,16 +61,19 @@ impl ChildGuard {
     /// Gracefully stop the client and terminate/reap the entire child process tree.
     pub async fn shutdown(mut self, client: Client) {
         let _ = tokio::time::timeout(Duration::from_secs(2), client.stop()).await;
-        #[cfg(windows)]
-        let job = self.job.take();
-        if let Some(mut child) = self.child.take() {
+        if let Some(child) = self.child.as_mut() {
             #[cfg(windows)]
-            stop_child_tree(&mut child, job).await;
+            stop_child_tree(child, self.job.as_ref()).await;
             #[cfg(not(windows))]
-            stop_child_tree(&mut child).await;
+            stop_child_tree(child).await;
+            self.child = None;
+            #[cfg(windows)]
+            {
+                self.job = None;
+            }
         } else {
             #[cfg(windows)]
-            if let Some(job) = job {
+            if let Some(job) = self.job.take() {
                 job.terminate();
             }
         }
@@ -260,19 +263,15 @@ async fn stop_child_tree(child: &mut Child) {
 }
 
 /// Gracefully stop the Windows child process tree via its kill-on-close Job
-/// Object (falling back to tree termination only if job assignment failed),
-/// then reap the leader child process.
+/// Object, then reap the leader child process.
 #[cfg(windows)]
-async fn stop_child_tree(child: &mut Child, job: Option<win_job::WinJob>) {
+async fn stop_child_tree(child: &mut Child, job: Option<&win_job::WinJob>) {
     if let Some(job) = job {
         // Give the root a brief moment to exit cleanly on its own after
         // `client.stop()`, then terminate the entire Job Object so any
         // helper descendants are killed even if the root launcher exited early.
         let _ = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
         job.terminate();
-        drop(job);
-    } else if let Some(pid) = child.id() {
-        win_job::fallback_terminate_pid_async(pid).await;
     }
 
     let _ = child.start_kill();
@@ -296,8 +295,6 @@ fn kill_child_tree_now(child: &mut Child, job: Option<win_job::WinJob>) {
     if let Some(job) = job {
         job.terminate();
         drop(job);
-    } else if let Some(pid) = child.id() {
-        win_job::fallback_terminate_pid_sync(pid);
     }
 
     let _ = child.start_kill();
@@ -306,8 +303,6 @@ fn kill_child_tree_now(child: &mut Child, job: Option<win_job::WinJob>) {
 #[cfg(windows)]
 mod win_job {
     use std::mem::size_of;
-    use std::os::windows::process::CommandExt;
-    use std::process::Stdio;
     use std::ptr::null;
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -319,9 +314,7 @@ mod win_job {
         SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
-    use windows_sys::Win32::System::Threading::{
-        OpenThread, ResumeThread, CREATE_NO_WINDOW, THREAD_SUSPEND_RESUME,
-    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
     /// RAII wrapper around a kill-on-close Windows Job Object handle.
     pub struct WinJob(HANDLE);
@@ -419,26 +412,6 @@ mod win_job {
         }
         resumed
     }
-
-    pub async fn fallback_terminate_pid_async(pid: u32) {
-        let mut kill = tokio::process::Command::new("taskkill");
-        kill.args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW);
-        let _ = kill.status().await;
-    }
-
-    pub fn fallback_terminate_pid_sync(pid: u32) {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-    }
 }
 
 /// Create an isolated ephemeral scratch directory containing `work/` and `config/`.
@@ -496,10 +469,12 @@ pub async fn spawn_client(
 
     // On Windows the process starts suspended (`CREATE_SUSPENDED`), so assign
     // it to a kill-on-close Job Object BEFORE resuming it to ensure no helper
-    // process can escape the job tree even if the launcher exits early.
+    // process can escape the job tree even if the launcher exits early. If job
+    // creation or assignment fails, terminate the still-suspended child and
+    // fail startup rather than resuming an untracked process tree.
     #[cfg(windows)]
     let job = {
-        let job = win_job::WinJob::create_kill_on_close().and_then(|job| {
+        let Some(job) = win_job::WinJob::create_kill_on_close().and_then(|job| {
             let handle = child.raw_handle()?;
             if job.assign(handle) {
                 Some(job)
@@ -507,17 +482,26 @@ pub async fn spawn_client(
                 log::debug!("copilot: failed to assign child to Windows Job Object");
                 None
             }
-        });
+        }) else {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(CopilotError::new(
+                FailureKind::Failed,
+                "failed to assign spawned copilot process to Windows Job Object",
+            ));
+        };
         let resumed = child.id().is_some_and(win_job::resume_process_threads);
         if !resumed {
-            kill_child_tree_now(&mut child, job);
+            kill_child_tree_now(&mut child, Some(job));
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
             let _ = std::fs::remove_dir_all(&root);
             return Err(CopilotError::new(
                 FailureKind::Failed,
                 "failed to resume spawned copilot process",
             ));
         }
-        job
+        Some(job)
     };
 
     let stdout = match child.stdout.take() {
@@ -908,6 +892,90 @@ mod tests {
         );
         assert_pid_dead(leader_pid, "ChildGuard::drop").await;
         assert_pid_dead(grandchild_pid, "ChildGuard::drop").await;
+
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_shutdown_still_kills_descendant_and_cleans_scratch() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture_dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-transport-test-cancel-shutdown-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&fixture_dir);
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+
+        let marker = fixture_dir.join("marker.txt");
+        let script = fixture_dir.join("fake-copilot-trap-term.sh");
+        let proto = copilot_sdk::SDK_PROTOCOL_VERSION;
+        // Ignores SIGTERM so `shutdown()` suspends during the 300 ms grace
+        // window, giving us a deterministic point to cancel the future.
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 trap '' TERM\n\
+                 (trap '' TERM; sleep 60) &\n\
+                 CHILD_PID=$!\n\
+                 printf '%s\\n%s\\n%s\\n' \"$$\" \"$CHILD_PID\" \"$PWD\" > \"{}\"\n\
+                 LEN=0\n\
+                 while IFS= read -r LINE; do\n\
+                   CLEAN=$(printf '%s' \"$LINE\" | tr -d '\\r')\n\
+                   [ -z \"$CLEAN\" ] && break\n\
+                   case \"$CLEAN\" in\n\
+                     Content-Length:*|content-length:*)\n\
+                       LEN=$(printf '%s' \"$CLEAN\" | sed 's/^[^:]*:[[:space:]]*//')\n\
+                       ;;\n\
+                   esac\n\
+                 done\n\
+                 PAYLOAD=$(dd bs=1 count=\"$LEN\" 2>/dev/null)\n\
+                 REQ_ID=$(printf '%s' \"$PAYLOAD\" | sed -n 's/.*\"id\"[[:space:]]*:[[:space:]]*\\([^,}}]*\\).*/\\1/p')\n\
+                 [ -z \"$REQ_ID\" ] && REQ_ID=1\n\
+                 RESP=$(printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"ok\":true,\"protocolVersion\":{},\"version\":\"1.0.128-mock\"}}}}' \"$REQ_ID\")\n\
+                 printf 'Content-Length: %d\\r\\n\\r\\n%s' \"${{#RESP}}\" \"$RESP\"\n\
+                 sleep 60\n",
+                marker.display(),
+                proto
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let (client, guard, work_dir, _config_dir) =
+            spawn_client(&script, false, Duration::from_secs(5), None)
+                .await
+                .expect("handshake succeeds");
+
+        let info = std::fs::read_to_string(&marker).expect("marker written");
+        let lines: Vec<&str> = info.lines().collect();
+        assert_eq!(lines.len(), 3, "unexpected marker contents: {info:?}");
+        let leader_pid: u32 = lines[0].parse().unwrap();
+        let grandchild_pid: u32 = lines[1].parse().unwrap();
+        let scratch_root = work_dir.parent().unwrap().to_path_buf();
+
+        // Cancel `shutdown()` mid-flight (during `stop_child_tree`'s 300 ms
+        // SIGTERM grace window); `ChildGuard::drop` must still SIGKILL the
+        // entire process group and remove the scratch directory.
+        let timed_out = tokio::time::timeout(Duration::from_millis(80), guard.shutdown(client))
+            .await
+            .is_err();
+        assert!(
+            timed_out,
+            "shutdown should still be in grace window when cancelled"
+        );
+
+        assert!(
+            !scratch_root.exists(),
+            "scratch root {} must be removed when shutdown() is cancelled",
+            scratch_root.display()
+        );
+        assert_pid_dead(leader_pid, "cancelled shutdown").await;
+        assert_pid_dead(grandchild_pid, "cancelled shutdown").await;
 
         let _ = std::fs::remove_dir_all(&fixture_dir);
     }

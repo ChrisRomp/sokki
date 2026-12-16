@@ -731,6 +731,7 @@ struct CopilotCatalogState {
     forget_gen: u64,
     last_outcome: Option<(
         u64,
+        u64,
         PathBuf,
         std::result::Result<Vec<meeting_core::cli_llm::CopilotModel>, String>,
     )>,
@@ -791,14 +792,12 @@ impl CopilotCatalogCache {
                 while st.in_flight.as_deref() == Some(path) && st.generation == observed_gen {
                     st = self.cvar.wait(st).unwrap_or_else(|e| e.into_inner());
                 }
-                if !force {
-                    if let Some((gen, ref bin, ref outcome)) = st.last_outcome {
-                        if gen > observed_gen && bin == path {
-                            return match outcome {
-                                Ok(models) => Ok(models.clone()),
-                                Err(msg) => Err(anyhow::anyhow!("{msg}")),
-                            };
-                        }
+                if let Some((gen, outcome_forget, ref bin, ref outcome)) = st.last_outcome {
+                    if gen > observed_gen && outcome_forget == st.forget_gen && bin == path {
+                        return match outcome {
+                            Ok(models) => Ok(models.clone()),
+                            Err(msg) => Err(anyhow::anyhow!("{msg}")),
+                        };
                     }
                 }
                 continue;
@@ -846,10 +845,12 @@ impl CopilotCatalogCache {
                         fetched_at: now(),
                         models: models.clone(),
                     });
-                    st.last_outcome = Some((gen, path.to_path_buf(), Ok(models.clone())));
+                    st.last_outcome =
+                        Some((gen, seen_forget, path.to_path_buf(), Ok(models.clone())));
                 }
                 Err(e) => {
-                    st.last_outcome = Some((gen, path.to_path_buf(), Err(format!("{e:#}"))));
+                    st.last_outcome =
+                        Some((gen, seen_forget, path.to_path_buf(), Err(format!("{e:#}"))));
                 }
             }
         }
@@ -2862,5 +2863,190 @@ mod tests {
             "stale in-flight result must not populate cache after concurrent forget()"
         );
         assert_eq!(next[0].id, "fresh-post-login");
+    }
+
+    #[test]
+    fn copilot_catalog_cache_coalesces_overlapping_forced_refreshes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let cache = Arc::new(CopilotCatalogCache::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Barrier::new(2));
+        let bin = Arc::new(PathBuf::from("/opt/homebrew/bin/copilot"));
+
+        // Seed a warm entry so both callers must bypass the cache via `force = true`.
+        let seeded = cache
+            .get_or_fetch(
+                &bin,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "initial-model".into(),
+                        name: "Initial".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap();
+        assert_eq!(seeded[0].id, "initial-model");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let c1 = Arc::clone(&cache);
+        let calls1 = Arc::clone(&calls);
+        let entered1 = Arc::clone(&entered);
+        let bin1 = Arc::clone(&bin);
+        let t1 = std::thread::spawn(move || {
+            c1.get_or_fetch(
+                &bin1,
+                true,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls1.fetch_add(1, Ordering::SeqCst);
+                    entered1.wait();
+                    std::thread::sleep(Duration::from_millis(80));
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "refreshed-model".into(),
+                        name: "Refreshed".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap()
+        });
+
+        // Wait until t1 is actively fetching, then issue an overlapping forced refresh.
+        entered.wait();
+        let r2 = cache
+            .get_or_fetch(
+                &bin,
+                true,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![])
+                },
+            )
+            .unwrap();
+        let r1 = t1.join().unwrap();
+
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "overlapping forced refreshes in the same generation must share one fetch"
+        );
+        assert_eq!(r1, r2);
+        assert_eq!(r2[0].id, "refreshed-model");
+
+        // A later non-overlapping forced refresh must still fetch fresh models.
+        let r3 = cache
+            .get_or_fetch(
+                &bin,
+                true,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "sequential-forced".into(),
+                        name: "Sequential".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(r3[0].id, "sequential-forced");
+    }
+
+    #[test]
+    fn copilot_catalog_cache_forced_waiter_refetches_after_concurrent_forget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc, Barrier};
+
+        let cache = Arc::new(CopilotCatalogCache::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Barrier::new(2));
+        let waiter_ready = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let bin = Arc::new(PathBuf::from("/opt/homebrew/bin/copilot"));
+
+        let c1 = Arc::clone(&cache);
+        let calls1 = Arc::clone(&calls);
+        let entered1 = Arc::clone(&entered);
+        let release1 = Arc::clone(&release);
+        let bin1 = Arc::clone(&bin);
+        let t1 = std::thread::spawn(move || {
+            c1.get_or_fetch(
+                &bin1,
+                true,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls1.fetch_add(1, Ordering::SeqCst);
+                    entered1.wait();
+                    release1.wait();
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "stale-forced".into(),
+                        name: "Stale Forced".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap()
+        });
+
+        entered.wait();
+
+        let (tx, rx) = mpsc::channel();
+        let c2 = Arc::clone(&cache);
+        let calls2 = Arc::clone(&calls);
+        let waiter_ready2 = Arc::clone(&waiter_ready);
+        let bin2 = Arc::clone(&bin);
+        let t2 = std::thread::spawn(move || {
+            waiter_ready2.wait();
+            let res = c2
+                .get_or_fetch(
+                    &bin2,
+                    true,
+                    Duration::from_secs(300),
+                    std::time::Instant::now,
+                    |_| {
+                        calls2.fetch_add(1, Ordering::SeqCst);
+                        Ok(vec![meeting_core::cli_llm::CopilotModel {
+                            id: "fresh-after-forget".into(),
+                            name: "Fresh After Forget".into(),
+                            is_auto: false,
+                        }])
+                    },
+                )
+                .unwrap();
+            let _ = tx.send(res);
+        });
+
+        waiter_ready.wait();
+        // Give t2 a brief tick to block on the Condvar before `forget()` invalidates t1.
+        std::thread::sleep(Duration::from_millis(30));
+        cache.forget();
+        release.wait();
+
+        let r1 = t1.join().unwrap();
+        let r2 = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("forced waiter must complete after forget()");
+        t2.join().unwrap();
+
+        assert_eq!(r1[0].id, "stale-forced");
+        assert_eq!(r2[0].id, "fresh-after-forget");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "forced waiter must perform a fresh fetch when forget() invalidated the in-flight fetch"
+        );
     }
 }
