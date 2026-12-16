@@ -138,6 +138,9 @@ pub fn install(kind: CliKind, progress: &dyn Fn(&str)) -> Result<PathBuf> {
         );
     }
     crate::llm::forget_found(kind);
+    if kind == CliKind::Copilot {
+        crate::llm::forget_copilot_models();
+    }
     let path = crate::llm::find_cli(kind, "").with_context(|| {
         format!(
             "the {} installer ended, but Sokki can't find `{}` (last lines: {})",

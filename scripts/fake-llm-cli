@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in for `claude`, `codex` and `opencode` that answers like them without a model
+# A stand-in for `claude`, `codex`, `copilot` and `opencode` that answers like them without a model
 # or tokens, for Sokki's tests (crates/meeting-core/tests/cli_fake.rs,
 # crates/sokki-engine) and for trying the CLI provider in a test app.
 #
@@ -53,7 +53,8 @@ case "$*" in
     echo "Logged in using ChatGPT"; exit 0 ;;
   # Signing in (sokki_engine::cli_install::sign_in): prints a sign-in
   # address like the real CLIs, "waits" a second for the browser, then is
-  # signed in (mode ok). With $FAKE_CLI_LOGIN=fail it gives up instead.
+  # signed in (mode ok). With $FAKE_CLI_LOGIN=fail it gives up instead; with
+  # $FAKE_CLI_LOGIN=stay_logged_out it exits 0 without signing in.
   "login"|"auth login"*)
     echo "Starting local login server on http://localhost:1455."
     echo "If your browser did not open, navigate to this URL to authenticate:"
@@ -61,8 +62,98 @@ case "$*" in
     echo "https://auth.example.invalid/oauth/authorize?code=fake-one-time-code"
     sleep 1
     if [ "${FAKE_CLI_LOGIN:-}" = fail ]; then echo "Login cancelled" >&2; exit 1; fi
+    if [ "${FAKE_CLI_LOGIN:-}" = stay_logged_out ]; then echo "Finished without signing in"; exit 0; fi
     echo ok > "$dir/fake-cli-mode"
     echo "Successfully logged in"; exit 0 ;;
+  # GitHub Copilot SDK stdio JSON-RPC server (`copilot --server --stdio ...`).
+  --server*)
+    exec python3 -I -c '
+import json, os, sys
+
+fixture_dir = sys.argv[1]
+mode = sys.argv[2]
+stdin = sys.stdin.buffer
+stdout = sys.stdout.buffer
+
+def write_frame(obj):
+    body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    header = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+    stdout.write(header + body)
+    stdout.flush()
+
+def read_frame():
+    content_length = None
+    while True:
+        line = stdin.readline()
+        if not line:
+            return None
+        stripped = line.strip()
+        if not stripped:
+            break
+        lower = stripped.lower()
+        if lower.startswith(b"content-length:"):
+            content_length = int(stripped.split(b":", 1)[1].strip())
+    if content_length is None:
+        return None
+    payload = stdin.read(content_length)
+    if len(payload) < content_length:
+        return None
+    return json.loads(payload.decode("utf-8"))
+
+while True:
+    msg = read_frame()
+    if msg is None:
+        break
+    req_id = msg.get("id")
+    if req_id is None:
+        continue
+    method = msg.get("method", "")
+    if method == "ping":
+        result = {"message": "pong", "timestamp": 1, "protocolVersion": 4}
+    elif method == "connect":
+        result = {"ok": True, "protocolVersion": 4, "version": "1.0.128-fake"}
+    elif method == "auth.getStatus":
+        authed = mode != "logged_out"
+        result = {
+            "isAuthenticated": authed,
+            "authType": "user" if authed else None,
+            "login": "octocat" if authed else None,
+            "statusMessage": "Signed in" if authed else "Not signed in",
+        }
+    elif method == "models.list":
+        model_file = os.path.join(fixture_dir, "fake-copilot-model")
+        model_id = "fake-copilot-1"
+        if os.path.exists(model_file):
+            with open(model_file, "r", encoding="utf-8") as fh:
+                raw = fh.read().strip()
+                if raw:
+                    model_id = raw
+        result = {
+            "models": [
+                {
+                    "id": "auto",
+                    "name": "Auto",
+                    "capabilities": {
+                        "supports": {"vision": False, "reasoningEffort": False},
+                        "limits": {"max_context_window_tokens": 128000},
+                    },
+                },
+                {
+                    "id": model_id,
+                    "name": model_id,
+                    "capabilities": {
+                        "supports": {"vision": True, "reasoningEffort": False},
+                        "limits": {"max_context_window_tokens": 128000},
+                    },
+                },
+            ]
+        }
+    elif method == "account.getQuota":
+        result = {"quotaSnapshots": {}}
+    else:
+        result = {"success": True}
+    write_frame({"jsonrpc": "2.0", "id": req_id, "result": result})
+' "$dir" "$mode" ;;
 esac
 
 prompt=$(cat)   # the prompt
