@@ -650,7 +650,26 @@ mod tests {
         unsafe { libc::kill(pid_t, 0) == 0 }
     }
 
-    #[cfg(unix)]
+    #[cfg(windows)]
+    fn pid_is_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: Read-only liveness query for the recorded PID.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        ok != 0 && exit_code == STILL_ACTIVE as u32
+    }
+
+    #[cfg(any(unix, windows))]
     async fn assert_pid_dead(pid: u32, label: &str) {
         let mut alive = true;
         for _ in 0..20 {
@@ -1061,16 +1080,17 @@ mod tests {
 
         let marker = fixture_dir.join("marker.txt");
         let script = fixture_dir.join("fake-copilot.cmd");
+        // Avoid expanding `%PATH%` in CMD (parentheses such as `Program Files (x86)`
+        // break parenthesized blocks) and record both the PowerShell child PID and
+        // its detached `ping.exe` grandchild PID so we verify full Job Object
+        // process-tree termination.
         std::fs::write(
             &script,
             format!(
                 "@echo off\r\n\
-                 start /b ping -n 60 127.0.0.1 >nul\r\n\
-                 > \"{}\" (\r\n\
-                   echo %CD%\r\n\
-                   echo %PATH%\r\n\
-                 )\r\n\
-                 ping -n 60 127.0.0.1 >nul\r\n",
+                 setlocal EnableDelayedExpansion\r\n\
+                 set \"SOKKI_TEST_MARKER={}\"\r\n\
+                 powershell -NoProfile -ExecutionPolicy Bypass -Command \"$child = Start-Process -FilePath 'ping.exe' -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; [System.IO.File]::WriteAllLines($env:SOKKI_TEST_MARKER, @([string]$PID, [string]$child.Id, (Get-Location).Path, $env:PATH)); Start-Sleep -Seconds 60\"\r\n",
                 marker.display()
             ),
         )
@@ -1078,27 +1098,23 @@ mod tests {
 
         let base_path = std::env::var("PATH").unwrap_or_default();
         let custom_path = format!(r"C:\sokki-custom-bin;{base_path}");
-        let err = match spawn_client(
-            &script,
-            false,
-            Duration::from_millis(600),
-            Some(&custom_path),
-        )
-        .await
-        {
-            Ok(_) => panic!("expected Timeout error"),
-            Err(err) => err,
-        };
+        let err =
+            match spawn_client(&script, false, Duration::from_secs(4), Some(&custom_path)).await {
+                Ok(_) => panic!("expected Timeout error"),
+                Err(err) => err,
+            };
         assert_eq!(err.failure, FailureKind::Timeout, "unexpected error: {err}");
 
         let info = std::fs::read_to_string(&marker).expect("fake cmd wrote marker");
         let lines: Vec<&str> = info.lines().collect();
-        assert!(lines.len() >= 2, "unexpected marker contents: {info:?}");
-        let work_dir = PathBuf::from(lines[0].trim());
+        assert_eq!(lines.len(), 4, "unexpected marker contents: {info:?}");
+        let child_pid: u32 = lines[0].trim().parse().unwrap();
+        let grandchild_pid: u32 = lines[1].trim().parse().unwrap();
+        let work_dir = PathBuf::from(lines[2].trim());
         assert!(
-            lines[1].contains(r"C:\sokki-custom-bin"),
+            lines[3].contains(r"C:\sokki-custom-bin"),
             "extended PATH must reach Windows child: {}",
-            lines[1]
+            lines[3]
         );
 
         let scratch_root = work_dir.parent().unwrap();
@@ -1107,6 +1123,8 @@ mod tests {
             "scratch root {} was not removed",
             scratch_root.display()
         );
+        assert_pid_dead(child_pid, "Windows timeout shutdown").await;
+        assert_pid_dead(grandchild_pid, "Windows timeout shutdown").await;
 
         let _ = std::fs::remove_dir_all(&fixture_dir);
     }

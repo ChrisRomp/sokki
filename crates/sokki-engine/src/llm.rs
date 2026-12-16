@@ -729,6 +729,8 @@ struct CopilotCatalogState {
     in_flight: Option<PathBuf>,
     generation: u64,
     forget_gen: u64,
+    #[cfg(test)]
+    coalescing_waiters: usize,
     last_outcome: Option<(
         u64,
         u64,
@@ -750,9 +752,19 @@ impl CopilotCatalogCache {
                 in_flight: None,
                 generation: 0,
                 forget_gen: 0,
+                #[cfg(test)]
+                coalescing_waiters: 0,
                 last_outcome: None,
             }),
             cvar: std::sync::Condvar::new(),
+        }
+    }
+
+    #[cfg(test)]
+    fn wait_for_coalescing_waiters(&self, target: usize) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while st.coalescing_waiters < target {
+            st = self.cvar.wait(st).unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -789,8 +801,17 @@ impl CopilotCatalogCache {
             }
             if st.in_flight.as_deref() == Some(path) {
                 let observed_gen = st.generation;
+                #[cfg(test)]
+                {
+                    st.coalescing_waiters += 1;
+                    self.cvar.notify_all();
+                }
                 while st.in_flight.as_deref() == Some(path) && st.generation == observed_gen {
                     st = self.cvar.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+                #[cfg(test)]
+                {
+                    st.coalescing_waiters -= 1;
                 }
                 if let Some((gen, outcome_forget, ref bin, ref outcome)) = st.last_outcome {
                     if gen > observed_gen && outcome_forget == st.forget_gen && bin == path {
@@ -2664,7 +2685,7 @@ mod tests {
                 |_| {
                     calls1.fetch_add(1, Ordering::SeqCst);
                     entered1.wait();
-                    std::thread::sleep(Duration::from_millis(80));
+                    c1.wait_for_coalescing_waiters(1);
                     Ok(vec![meeting_core::cli_llm::CopilotModel {
                         id: "claude-sonnet-4.6".into(),
                         name: "Claude Sonnet 4.6".into(),
@@ -2729,8 +2750,8 @@ mod tests {
                         calls1.fetch_add(1, Ordering::SeqCst);
                         entered1.wait();
                         waiter_started1.wait();
-                        // Brief pause so t2 enters `cvar.wait` before the panic unwinds.
-                        std::thread::sleep(Duration::from_millis(30));
+                        // Block until t2 is waiting on the Condvar before panicking.
+                        c1.wait_for_coalescing_waiters(1);
                         panic!("simulated fetcher panic");
                     },
                 );
@@ -2908,7 +2929,7 @@ mod tests {
                 |_| {
                     calls1.fetch_add(1, Ordering::SeqCst);
                     entered1.wait();
-                    std::thread::sleep(Duration::from_millis(80));
+                    c1.wait_for_coalescing_waiters(1);
                     Ok(vec![meeting_core::cli_llm::CopilotModel {
                         id: "refreshed-model".into(),
                         name: "Refreshed".into(),
@@ -3030,8 +3051,8 @@ mod tests {
         });
 
         waiter_ready.wait();
-        // Give t2 a brief tick to block on the Condvar before `forget()` invalidates t1.
-        std::thread::sleep(Duration::from_millis(30));
+        // Wait until t2 is blocked on the Condvar before `forget()` invalidates t1.
+        cache.wait_for_coalescing_waiters(1);
         cache.forget();
         release.wait();
 

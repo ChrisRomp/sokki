@@ -845,8 +845,8 @@ pub async fn meeting_llm_status(
     .map_err(|e| e.to_string())
 }
 
-/// A coding CLI found on this Mac ("claude_cli" or "codex_cli"), for the
-/// hint that Sokki can use it and for Settings › Models.
+/// A coding CLI found on this Mac ("claude_cli", "codex_cli", or "copilot_cli"),
+/// for the hint that Sokki can use it and for Settings › Models.
 #[derive(serde::Serialize, specta::Type, Clone, Debug)]
 pub struct FoundLlmCli {
     pub provider: String,
