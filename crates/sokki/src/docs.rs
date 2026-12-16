@@ -2403,6 +2403,124 @@ mod tests {
     }
 
     #[test]
+    fn dictation_cleanup_and_writing_mode_flows_disclose_active_recipient() {
+        // 1. Explicit GitHub Copilot provider.
+        let m = machine(
+            json!({
+                "dictation_cleanup_cli": true,
+                "dictation_cleanup_cli_provider": "copilot_cli",
+                "dictation_cleanup_cli_model": "gpt-4.1",
+                "writing_beta": true,
+                "writing_beta_claude": true,
+            }),
+            json!({}),
+        );
+        let flows = Live::read(&m).flows(&m);
+        let cleanup = flows.iter().find(|f| f.id == "dictation_cleanup").unwrap();
+        assert!(cleanup.on);
+        assert!(cleanup.detail.contains("Clean up with GitHub Copilot"));
+        assert!(cleanup.detail.contains("gpt-4.1"));
+        assert_eq!(
+            cleanup.goes_to,
+            "GitHub, under the person's GitHub Copilot account"
+        );
+        let writing = flows.iter().find(|f| f.id == "writing_mode").unwrap();
+        assert!(writing.on);
+        assert!(writing.detail.contains("With GitHub Copilot"));
+        assert_eq!(
+            writing.goes_to,
+            "GitHub, under the person's GitHub Copilot account"
+        );
+
+        // 2. Explicit Claude Code provider.
+        let m = machine(
+            json!({
+                "dictation_cleanup_cli": true,
+                "dictation_cleanup_cli_provider": "claude_cli",
+                "writing_beta": true,
+                "writing_beta_claude": true,
+            }),
+            json!({}),
+        );
+        let flows = Live::read(&m).flows(&m);
+        let cleanup = flows.iter().find(|f| f.id == "dictation_cleanup").unwrap();
+        assert!(cleanup.on);
+        assert!(cleanup.detail.contains("Clean up with Claude"));
+        assert!(cleanup.detail.contains("Sonnet"));
+        assert_eq!(
+            cleanup.goes_to,
+            "Anthropic, under the person's Claude account"
+        );
+        let writing = flows.iter().find(|f| f.id == "writing_mode").unwrap();
+        assert!(writing.on);
+        assert!(writing.detail.contains("With Claude Code"));
+        assert_eq!(
+            writing.goes_to,
+            "Anthropic, under the person's Claude account"
+        );
+
+        // 3. Automatic provider selection when meetings.llm_provider == "copilot_cli" (prefers GitHub Copilot, falls back to Claude).
+        let m = machine(
+            json!({
+                "meetings": { "llm_provider": "copilot_cli" },
+                "dictation_cleanup_cli": true,
+                "dictation_cleanup_cli_provider": "",
+                "writing_beta": true,
+                "writing_beta_claude": true,
+            }),
+            json!({}),
+        );
+        let flows = Live::read(&m).flows(&m);
+        let cleanup = flows.iter().find(|f| f.id == "dictation_cleanup").unwrap();
+        assert!(cleanup.on);
+        assert!(cleanup.detail.contains("automatic provider selection"));
+        assert!(cleanup.detail.contains("GitHub Copilot CLI if installed"));
+        assert_eq!(
+            cleanup.goes_to,
+            "GitHub (Copilot CLI) if installed, otherwise Anthropic (Claude Code)"
+        );
+        let writing = flows.iter().find(|f| f.id == "writing_mode").unwrap();
+        assert!(writing.on);
+        assert!(writing
+            .detail
+            .contains("GitHub Copilot if installed, otherwise Claude Code"));
+        assert_eq!(
+            writing.goes_to,
+            "GitHub (Copilot CLI) if installed, otherwise Anthropic (Claude Code)"
+        );
+
+        // 4. Automatic provider selection otherwise (prefers Claude Code, falls back to GitHub Copilot).
+        let m = machine(
+            json!({
+                "meetings": { "llm_provider": "claude_cli" },
+                "dictation_cleanup_cli": true,
+                "dictation_cleanup_cli_provider": "",
+                "writing_beta": true,
+                "writing_beta_claude": true,
+            }),
+            json!({}),
+        );
+        let flows = Live::read(&m).flows(&m);
+        let cleanup = flows.iter().find(|f| f.id == "dictation_cleanup").unwrap();
+        assert!(cleanup.on);
+        assert!(cleanup.detail.contains("automatic provider selection"));
+        assert!(cleanup.detail.contains("Claude Code if installed"));
+        assert_eq!(
+            cleanup.goes_to,
+            "Anthropic (Claude Code) if installed, otherwise GitHub (Copilot CLI)"
+        );
+        let writing = flows.iter().find(|f| f.id == "writing_mode").unwrap();
+        assert!(writing.on);
+        assert!(writing
+            .detail
+            .contains("Claude Code if installed, otherwise GitHub Copilot"));
+        assert_eq!(
+            writing.goes_to,
+            "Anthropic (Claude Code) if installed, otherwise GitHub (Copilot CLI)"
+        );
+    }
+
+    #[test]
     fn a_remote_ollama_counts_as_leaving() {
         assert_eq!(provider_receiver("local", "http://localhost:11434"), None);
         assert!(provider_receiver("local", "http://gpu-box.lan:11434").is_some());

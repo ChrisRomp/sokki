@@ -1206,7 +1206,7 @@ impl Engine {
             .unwrap_or_else(|e| e.into_inner())
             .take()
         {
-            old.close();
+            old.force_close(Duration::from_millis(500));
         }
     }
 

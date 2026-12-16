@@ -1713,6 +1713,9 @@
       "cleanupCopilotDescription": "Über dein GitHub Copilot CLI: genauer als auf diesem Mac, und auch dann rechtzeitig fertig, wenn der Mac ausgelastet ist. Der Text deiner Diktate geht dafür an GitHub, unter deinem GitHub-Konto. Ohne Netz oder bei vollem Abo räumt dieser Mac auf.",
       "cleanupCopilotDescriptionNone": "Über dein GitHub Copilot CLI. Der Text deiner Diktate geht dafür an GitHub, unter deinem GitHub-Konto. Ohne Netz oder bei vollem Abo fügt Sokki ein, was du gesagt hast, so wie es ist.",
       "cleanupCliProvider": "CLI zum Diktate aufräumen",
+      "cleanupCliUnavailableOption": "{{provider}} (nicht installiert)",
+      "cleanupCliUnavailableDescription": "{{provider}} ist auf diesem Mac nicht installiert, daher räumt dieser Mac auf. Wechsle zu einem anderen CLI oder schalte die Option aus.",
+      "cleanupCliUnavailableDescriptionNone": "{{provider}} ist auf diesem Mac nicht installiert, daher fügt Sokki ein, was du gesagt hast, so wie es ist. Wechsle zu einem anderen CLI oder schalte die Option aus.",
       "nav": {
         "general": "Allgemein",
         "data": "Daten & Teilen",
@@ -2321,7 +2324,9 @@
     "hookFile": "So steht er in {{file}}",
     "lastRun": "zuletzt: {{when}}",
     "log": "Protokoll",
-    "reviewOnTasks": "{{count}} prüfen › Aufgaben"
+    "reviewOnTasks": "{{count}} prüfen › Aufgaben",
+    "copilotPolicyHead": "copilot --server --stdio — Sokki-SDK-Richtlinie:",
+    "copilotPolicyHeadModel": "copilot --server --stdio (Modell: {{model}}) — Sokki-SDK-Richtlinie:"
   },
   "notesSpace": {
     "back": "Sokki",

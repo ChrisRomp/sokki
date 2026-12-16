@@ -208,7 +208,18 @@ while True:
                 reply = json.dumps({"items": []})
             elif "reply" in schema_props and "workflow" in schema_props:
                 reply = json.dumps(
-                    {"reply": "Fake Copilot workflow reply", "workflow": None}
+                    {
+                        "reply": "Fake Copilot workflow reply",
+                        "workflow": {
+                            "name": "",
+                            "title": "",
+                            "when": "",
+                            "then": "",
+                            "data_to": [],
+                            "tested": False,
+                            "test_summary": "",
+                        },
+                    }
                 )
             elif "title" in schema_props and "action_items" in schema_props:
                 reply = json.dumps(

@@ -177,4 +177,58 @@ test("when Claude is installed but signed out and Copilot is signed in, enabling
   await expect(picker).toHaveValue("claude_cli");
   await expect(page.getByText("Clean up with Claude")).toBeVisible();
   await expect(page.getByText(/goes to Anthropic/)).toBeVisible();
+
+  // Case 3: provider save fails -> toggle must abort and NOT persist dictation_cleanup_cli=true.
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    extra: {
+      find_llm_clis: [{ ...CLAUDE, logged_in: false }, COPILOT],
+      change_dictation_cleanup_cli_provider_setting: {
+        __throw: "failed to write provider",
+      },
+    },
+  });
+  await expect(page.getByText("Clean up with GitHub Copilot")).toBeVisible();
+  const toggle = page.getByRole("checkbox", {
+    name: "Clean up with GitHub Copilot",
+  });
+  await toggle.click({ force: true });
+  await expect(toggle).not.toBeChecked();
+  const enabledAfterFail = await calls(
+    page,
+    "change_dictation_cleanup_cli_setting",
+  );
+  expect(enabledAfterFail).toHaveLength(0);
+
+  // Case 4: already enabled on claude_cli, Claude is uninstalled, only Copilot is installed ->
+  // shows Claude as unavailable (not Copilot as enabled), keeps selector visible to explicitly switch.
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    appSettings: {
+      dictation_cleanup_cli: true,
+      dictation_cleanup_cli_provider: "claude_cli",
+    },
+    extra: {
+      find_llm_clis: [COPILOT],
+    },
+  });
+  const missingPicker = page.getByLabel("CLI for dictation cleanup");
+  await expect(missingPicker).toBeVisible();
+  await expect(missingPicker).toHaveValue("claude_cli");
+  await expect(page.getByText("Clean up with Claude")).toBeVisible();
+  await expect(
+    page.getByText(/Claude Code is not installed on this Mac/),
+  ).toBeVisible();
+  await missingPicker.selectOption("copilot_cli");
+  await expect(page.getByText("Clean up with GitHub Copilot")).toBeVisible();
+  await expect(page.getByText(/goes to GitHub/)).toBeVisible();
+  const switchedProvider = await calls(
+    page,
+    "change_dictation_cleanup_cli_provider_setting",
+  );
+  expect(switchedProvider.at(-1)[1]).toEqual({ provider: "copilot_cli" });
 });

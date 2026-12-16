@@ -1714,7 +1714,7 @@ export async function open(page: Page, s: Scenario) {
             hooks_error: null,
             hooks_file: "~/.config/sokki/hooks.toml",
             waiting: wf.waiting,
-            agents: [
+            agents: w.__wfAgents ?? [
               { id: "claude", label: "Claude Code", installed: true },
               { id: "codex", label: "Codex", installed: false },
               { id: "copilot", label: "GitHub Copilot", installed: false },

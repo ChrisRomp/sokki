@@ -665,8 +665,8 @@ pub fn stop_model() {
 /// destructors via `libc::_exit`).
 pub fn shutdown_on_exit() {
     let _ = current().take();
-    ENGINE.stop();
     ENGINE.stop_copilot_sync();
+    ENGINE.stop();
 }
 
 /// What Settings shows about the cleanup model.

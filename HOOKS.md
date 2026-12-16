@@ -360,7 +360,7 @@ timeout = "20m"
 
 After each note, `sokki workflow tasks` takes the person's own open tasks
 (owner is `SOKKI_USER_NAME`, "Ich" or "Me"; tasks without an owner are left
-out) and hands them to their Claude Code or Codex in agent mode
+out) and hands them to their Claude Code, Codex or GitHub Copilot in agent mode
 (`meeting_core::cli_llm::Agent`): it works in
 `<app data>/workflows/<meeting>/` only, may read and write files there and
 run `sokki search|get|meetings|tasks|decisions|people`, nothing else (no
@@ -373,10 +373,10 @@ Gmail or Apple Mail only when they click Send; a file opens; anything can
 be dropped.
 
 The prompt and the flags are the person's: the gear on the row shows the
-exact command (Claude Code or Codex) with its flags in a field, and the
+exact command (Claude Code, Codex or GitHub Copilot) with its flags in a field, and the
 prompt with its variables marked, both editable (design G, Robin
 3.12.2026); the same from the terminal with `sokki prompt get|set|reset
-tasks` and `sokki config meetings.tasks_flags_claude|codex` (CLI.md,
+tasks` and `sokki config meetings.tasks_flags_claude|codex|copilot` (CLI.md,
 "Workflows"). Sokki's own prompt is in the app's language
 (`sokki_engine::workflows::tasks::default_prompt`). Measured 6 Dec 2026 on
 a made-up meeting (two own tasks, two other people with addresses): Claude

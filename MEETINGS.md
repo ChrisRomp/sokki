@@ -757,7 +757,7 @@ when one starts, after a dictation or on a schedule, as a flow with a switch
 per step. Built-in steps (notes by mail, the Slack huddle, the chat notice)
 switch the same meeting settings as Settings › Meetings; everything else is
 a hook ([HOOKS.md](HOOKS.md), "The Workflows page"): the person's own hooks,
-"Aufgaben abarbeiten lassen" (their Claude Code or Codex prepares their own
+"Aufgaben abarbeiten lassen" (their Claude Code, Codex or GitHub Copilot prepares their own
 tasks after each note, sends nothing; they approve under "N prüfen"; its
 gear shows and edits the agent's command and prompt, design G, 3.12.)
 and "Neuer Workflow" (described in the panel on the right, written and

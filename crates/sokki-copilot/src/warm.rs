@@ -19,13 +19,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 
 use copilot_sdk::session_events::AssistantMessageData;
 use copilot_sdk::{Client, CreateSessionOptions, MessageOptions, SystemMessageConfig};
 use serde::Deserialize;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{watch, Mutex as AsyncMutex, Notify};
 
 use crate::error::{self, CopilotError, FailureKind};
 use crate::transport::{self, ChildGuard};
@@ -50,8 +50,33 @@ struct WarmInner {
     env_path: Option<String>,
     idle_ttl: Duration,
     closed: AtomicBool,
+    cancel_tx: watch::Sender<bool>,
     state: AsyncMutex<Option<Arc<LiveClient>>>,
+    retired: StdMutex<Vec<Weak<LiveClient>>>,
     reaper_running: AtomicBool,
+}
+
+impl WarmInner {
+    fn track_retired(&self, live: &Arc<LiveClient>) {
+        if let Ok(mut list) = self.retired.lock() {
+            list.retain(|w| w.strong_count() > 0);
+            list.push(Arc::downgrade(live));
+        }
+    }
+
+    fn drain_retired(&self) -> Vec<Arc<LiveClient>> {
+        let mut out = Vec::new();
+        if let Ok(mut list) = self.retired.lock() {
+            for w in list.drain(..) {
+                if let Some(live) = w.upgrade() {
+                    if !out.iter().any(|existing| Arc::ptr_eq(existing, &live)) {
+                        out.push(live);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 struct LiveClient {
@@ -61,6 +86,9 @@ struct LiveClient {
     config_dir: PathBuf,
     active: AtomicUsize,
     retiring: AtomicBool,
+    shutting_down: AtomicBool,
+    shutdown_finished: AtomicBool,
+    shutdown_done: Notify,
     last_used: StdMutex<Instant>,
 }
 
@@ -92,10 +120,32 @@ impl LiveClient {
     }
 
     async fn shutdown(&self) {
+        if self.shutting_down.swap(true, Ordering::SeqCst) {
+            self.wait_shutdown().await;
+            return;
+        }
         let guard = self.guard.lock().await.take();
         if let Some(guard) = guard {
             guard.shutdown(self.client.clone()).await;
         }
+        self.shutdown_finished.store(true, Ordering::SeqCst);
+        self.shutdown_done.notify_waiters();
+    }
+
+    async fn wait_shutdown(&self) {
+        if self.shutdown_finished.load(Ordering::SeqCst) {
+            return;
+        }
+        let notified = self.shutdown_done.notified();
+        if self.shutdown_finished.load(Ordering::SeqCst) {
+            return;
+        }
+        notified.await;
+    }
+
+    async fn force_shutdown(&self) {
+        self.retiring.store(true, Ordering::SeqCst);
+        self.shutdown().await;
     }
 }
 
@@ -138,6 +188,7 @@ impl WarmClient {
         env_path: Option<String>,
         idle_ttl: Duration,
     ) -> Self {
+        let (cancel_tx, _) = watch::channel(false);
         Self {
             inner: Arc::new(WarmInner {
                 binary: binary.into(),
@@ -149,7 +200,9 @@ impl WarmClient {
                     idle_ttl
                 },
                 closed: AtomicBool::new(false),
+                cancel_tx,
                 state: AsyncMutex::new(None),
+                retired: StdMutex::new(Vec::new()),
                 reaper_running: AtomicBool::new(false),
             }),
         }
@@ -210,9 +263,11 @@ impl WarmClient {
 
     /// Shut down any warm server subprocess and prevent future spawns.
     /// Blocks until the idle subprocess has exited and its scratch directory
-    /// has been removed.
+    /// has been removed. If a request is still in flight, the subprocess is
+    /// retired and shut down automatically once the last active request ends.
     pub fn close(&self) {
         self.inner.closed.store(true, Ordering::Release);
+        let _ = self.inner.cancel_tx.send(true);
         let Ok(rt) = crate::runtime() else {
             return;
         };
@@ -220,7 +275,49 @@ impl WarmClient {
         rt.block_on(async move {
             let live = inner.state.lock().await.take();
             if let Some(live) = live {
+                inner.track_retired(&live);
                 retire_live(live).await;
+            }
+        });
+    }
+
+    /// Exit-specific synchronous teardown: permanently closes this handle,
+    /// cancels any in-flight startup handshake, waits up to `drain` for active
+    /// turns to complete, and then synchronously shuts down every live or
+    /// previously retired subprocess tree and removes its scratch directory
+    /// before returning.
+    pub fn force_close(&self, drain: Duration) {
+        self.inner.closed.store(true, Ordering::Release);
+        let _ = self.inner.cancel_tx.send(true);
+        let Ok(rt) = crate::runtime() else {
+            return;
+        };
+        let inner = Arc::clone(&self.inner);
+        rt.block_on(async move {
+            let mut clients = Vec::new();
+            // Acquiring `state` waits for any in-flight `spawn_live` (which
+            // reacts to `cancel_tx` immediately and drops its ChildGuard).
+            if let Ok(mut slot) = tokio::time::timeout(drain, inner.state.lock()).await {
+                if let Some(live) = slot.take() {
+                    clients.push(live);
+                }
+            }
+            for live in inner.drain_retired() {
+                if !clients.iter().any(|existing| Arc::ptr_eq(existing, &live)) {
+                    clients.push(live);
+                }
+            }
+            for live in &clients {
+                live.retiring.store(true, Ordering::SeqCst);
+            }
+            let deadline = Instant::now() + drain;
+            while clients.iter().any(|c| c.active.load(Ordering::SeqCst) > 0)
+                && Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            for live in clients {
+                live.force_shutdown().await;
             }
         });
     }
@@ -239,11 +336,13 @@ impl WarmClient {
 impl Drop for WarmClient {
     fn drop(&mut self) {
         self.inner.closed.store(true, Ordering::Release);
+        let _ = self.inner.cancel_tx.send(true);
         let inner = Arc::clone(&self.inner);
         if let Ok(rt) = crate::runtime() {
             rt.spawn(async move {
                 let live = inner.state.lock().await.take();
                 if let Some(live) = live {
+                    inner.track_retired(&live);
                     retire_live(live).await;
                 }
             });
@@ -291,13 +390,41 @@ async fn spawn_live(
     inner: &WarmInner,
     startup_timeout: Duration,
 ) -> Result<Arc<LiveClient>, CopilotError> {
-    let (client, guard, work_dir, config_dir) = transport::spawn_client(
+    let mut cancel_rx = inner.cancel_tx.subscribe();
+    if *cancel_rx.borrow() || inner.closed.load(Ordering::Acquire) {
+        return Err(CopilotError::new(
+            FailureKind::Failed,
+            "warm copilot client is closed",
+        ));
+    }
+    let mut spawn_fut = Box::pin(transport::spawn_client(
         &inner.binary,
         false,
         startup_timeout,
         inner.env_path.as_deref(),
-    )
-    .await?;
+    ));
+    let (client, guard, work_dir, config_dir) = tokio::select! {
+        res = &mut spawn_fut => res?,
+        _ = async {
+            loop {
+                if *cancel_rx.borrow() {
+                    break;
+                }
+                if cancel_rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        } => {
+            // Dropping `spawn_fut` immediately drops any in-flight `ChildGuard`
+            // inside `spawn_client_with_options`, terminating its process tree
+            // and removing its scratch directory without waiting for STARTUP_TIMEOUT.
+            drop(spawn_fut);
+            return Err(CopilotError::new(
+                FailureKind::Failed,
+                "warm copilot client closed during startup",
+            ));
+        }
+    };
     Ok(Arc::new(LiveClient {
         client,
         guard: AsyncMutex::new(Some(guard)),
@@ -305,6 +432,9 @@ async fn spawn_live(
         config_dir,
         active: AtomicUsize::new(0),
         retiring: AtomicBool::new(false),
+        shutting_down: AtomicBool::new(false),
+        shutdown_finished: AtomicBool::new(false),
+        shutdown_done: Notify::new(),
         last_used: StdMutex::new(Instant::now()),
     }))
 }
@@ -331,6 +461,7 @@ fn ensure_reaper(inner: Arc<WarmInner>) {
                 inner.reaper_running.store(false, Ordering::Release);
                 drop(slot);
                 if let Some(live) = live {
+                    inner.track_retired(&live);
                     retire_live(live).await;
                 }
                 return;
@@ -345,6 +476,7 @@ fn ensure_reaper(inner: Arc<WarmInner>) {
                 drop(slot);
                 if let Some(stale) = stale {
                     log::debug!("copilot warm server idle timeout; shutting down");
+                    inner.track_retired(&stale);
                     retire_live(stale).await;
                 }
                 return;
@@ -406,6 +538,7 @@ async fn evict_if_same(inner: &Arc<WarmInner>, dead: &Arc<LiveClient>) {
         }
     };
     if let Some(removed) = removed {
+        inner.track_retired(&removed);
         retire_live(removed).await;
     }
 }
@@ -1103,6 +1236,105 @@ while True:
 
         assert_pid_dead_sync(pid, "dropped-during-startup child");
         assert_path_removed_sync(&cwd, "dropped-during-startup scratch dir");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn force_close_during_active_request_and_startup_terminates_synchronously() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-warm-force-close-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let entered_file = dir.join("entered.flag");
+        let bin = dir.join("mock-copilot-stuck");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+with open({meta_file:?}, "w", encoding="utf-8") as f:
+    json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        open({entered_file:?}, "w").close()
+        time.sleep(30)
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+            entered_file = entered_file.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = Arc::new(WarmClient::new(&bin, "", None, Duration::from_secs(30)));
+        let warm_bg = Arc::clone(&warm);
+        let req_thread =
+            std::thread::spawn(move || warm_bg.ask("sys", "hang", Duration::from_secs(20)));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            entered_file.exists(),
+            "in-flight request never reached server"
+        );
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let pid = meta["pid"].as_u64().unwrap() as u32;
+        let cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+
+        // `force_close` must synchronously terminate the child and remove its
+        // scratch dir even while the turn is still in flight.
+        warm.force_close(Duration::from_millis(100));
+        assert_pid_dead_sync(pid, "force-closed child");
+        assert!(
+            !cwd.exists(),
+            "force_close must remove scratch dir before returning"
+        );
+        let res = req_thread.join().unwrap();
+        assert!(res.is_err(), "in-flight turn should fail after force_close");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

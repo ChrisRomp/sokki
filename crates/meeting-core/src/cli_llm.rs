@@ -1631,6 +1631,13 @@ impl WarmCopilot {
         self.client.close();
     }
 
+    /// Exit-specific synchronous teardown: cancels in-flight startup, boundedly
+    /// drains active requests up to `drain`, and waits until every live child
+    /// process tree and scratch directory has been cleaned up.
+    pub fn force_close(&self, drain: Duration) {
+        self.client.force_close(drain);
+    }
+
     /// Binary path this warm client targets.
     pub fn binary(&self) -> &Path {
         &self.binary

@@ -247,7 +247,9 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
         : d.model_claude;
   const head =
     tab === "copilot"
-      ? `copilot --server --stdio${model ? ` (model: ${model})` : ""} — Sokki SDK policy:`
+      ? model
+        ? t("workflows.copilotPolicyHeadModel", { model })
+        : t("workflows.copilotPolicyHead")
       : (tab === "codex" ? "codex exec" : "claude -p") +
         (model ? ` --model ${model}` : "") +
         " \\";

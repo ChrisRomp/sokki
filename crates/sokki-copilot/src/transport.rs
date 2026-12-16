@@ -86,7 +86,7 @@ impl ChildGuard {
                 let err = std::io::Error::last_os_error();
                 err.raw_os_error() == Some(libc::ECHILD)
             } else {
-                info.si_pid != 0
+                info.si_signo != 0
             }
         }
         #[cfg(not(unix))]

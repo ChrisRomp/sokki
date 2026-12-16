@@ -393,22 +393,34 @@ impl AgentPolicy {
                     .into(),
             ));
         }
-        if self.workspace_only {
-            if let Some(cwd) = payload
+        let effective_cwd = if self.workspace_only {
+            let resolved_cwd = if let Some(cwd) = payload
                 .get("resolvedWorkingDirectory")
+                .or_else(|| payload.get("workingDirectory"))
+                .or_else(|| payload.get("cwd"))
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
             {
-                if !self.path_inside_workspace(cwd) {
+                let Some(resolved) = resolve_path_strict(&self.workspace_dir, Path::new(cwd))
+                else {
+                    return PermissionResult::reject(Some(
+                        "shell working directory outside workspace denied by Sokki workflow policy"
+                            .into(),
+                    ));
+                };
+                if !resolved.starts_with(&self.workspace_dir) {
                     return PermissionResult::reject(Some(
                         "shell working directory outside workspace denied by Sokki workflow policy"
                             .into(),
                     ));
                 }
-            }
+                resolved
+            } else {
+                self.workspace_dir.clone()
+            };
             if let Some(paths) = payload.get("possiblePaths").and_then(Value::as_array) {
                 for p in paths.iter().filter_map(Value::as_str) {
-                    if !p.trim().is_empty() && !self.shell_path_allowed(p) {
+                    if !p.trim().is_empty() && !self.shell_path_allowed(&resolved_cwd, p) {
                         return PermissionResult::reject(Some(
                             "shell path outside workspace denied by Sokki workflow policy".into(),
                         ));
@@ -417,7 +429,7 @@ impl AgentPolicy {
             }
             if let Some(resolved) = payload.get("resolvedPaths").and_then(Value::as_object) {
                 for p in resolved.values().filter_map(Value::as_str) {
-                    if !p.trim().is_empty() && !self.shell_path_allowed(p) {
+                    if !p.trim().is_empty() && !self.shell_path_allowed(&resolved_cwd, p) {
                         return PermissionResult::reject(Some(
                             "resolved shell path outside workspace denied by Sokki workflow policy"
                                 .into(),
@@ -425,7 +437,10 @@ impl AgentPolicy {
                     }
                 }
             }
-        }
+            resolved_cwd
+        } else {
+            self.workspace_dir.clone()
+        };
 
         let Some(cmd_text) = payload
             .get("fullCommandText")
@@ -438,7 +453,7 @@ impl AgentPolicy {
             ));
         };
 
-        if !self.shell_command_allowed(cmd_text) {
+        if !self.shell_command_allowed(&effective_cwd, cmd_text) {
             return PermissionResult::reject(Some(
                 "shell command is not in Sokki's allowlist for this workflow".into(),
             ));
@@ -476,16 +491,18 @@ impl AgentPolicy {
         resolved.starts_with(&self.workspace_dir)
     }
 
-    fn shell_path_allowed(&self, raw: &str) -> bool {
-        if self.path_inside_workspace(raw) {
-            return true;
+    fn shell_path_allowed(&self, base_dir: &Path, raw: &str) -> bool {
+        let p = Path::new(raw);
+        if let Some(resolved) = resolve_path_strict(base_dir, p) {
+            if resolved.starts_with(&self.workspace_dir) {
+                return true;
+            }
         }
         // Allow referencing an allowed command binary inside `path_first`
         // (e.g. `/Applications/Sokki.app/.../sokki`).
         if let Some(dir) = &self.path_first {
-            let p = Path::new(raw);
             if p.is_absolute() {
-                if let Some(canon) = resolve_path_strict(&self.workspace_dir, p) {
+                if let Some(canon) = resolve_path_strict(base_dir, p) {
                     if canon.parent() == Some(dir.as_path()) {
                         if let Some(name) = canon.file_name().and_then(|n| n.to_str()) {
                             return self.allowed_commands.iter().any(|prefix| {
@@ -499,10 +516,27 @@ impl AgentPolicy {
         false
     }
 
-    fn shell_arg_allowed_in_workspace(&self, arg: &str) -> bool {
+    fn shell_arg_allowed_in_workspace(&self, base_dir: &Path, arg: &str) -> bool {
         // Check both the full argument and, for `--flag=value` options, the
         // value side whenever it looks like a filesystem path or matches an
-        // existing symlink inside the workspace.
+        // existing symlink inside the effective working directory. Also reject
+        // short option bundles carrying embedded path/traversal/home/drive
+        // markers (e.g. `-C/etc`, `-f../secret`, `-o~/x`, `-IC:\Windows`).
+        if arg.starts_with('-') && !arg.contains('=') {
+            let rest = arg.trim_start_matches('-');
+            let has_path_marker = rest.contains('/')
+                || rest.contains('\\')
+                || rest.contains("..")
+                || rest.contains('~')
+                || (rest.len() >= 2
+                    && rest
+                        .as_bytes()
+                        .windows(2)
+                        .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':'));
+            if has_path_marker {
+                return false;
+            }
+        }
         let candidates: Vec<&str> = match arg.split_once('=') {
             Some((lhs, rhs)) if lhs.starts_with('-') && !rhs.is_empty() => vec![rhs],
             _ => vec![arg],
@@ -521,17 +555,17 @@ impl AgentPolicy {
                 || (cand.len() >= 2
                     && cand.as_bytes()[0].is_ascii_alphabetic()
                     && cand.as_bytes()[1] == b':');
-            let is_ws_symlink = std::fs::symlink_metadata(self.workspace_dir.join(cand))
+            let is_symlink = std::fs::symlink_metadata(base_dir.join(cand))
                 .map(|m| m.file_type().is_symlink())
                 .unwrap_or(false);
-            if (looks_like_path || is_ws_symlink) && !self.shell_path_allowed(cand) {
+            if (looks_like_path || is_symlink) && !self.shell_path_allowed(base_dir, cand) {
                 return false;
             }
         }
         true
     }
 
-    fn shell_command_allowed(&self, cmd_text: &str) -> bool {
+    fn shell_command_allowed(&self, base_dir: &Path, cmd_text: &str) -> bool {
         if self.allowed_commands.is_empty() {
             return false;
         }
@@ -549,7 +583,7 @@ impl AgentPolicy {
         }
         if self.workspace_only {
             for arg in &argv[1..] {
-                if !self.shell_arg_allowed_in_workspace(arg) {
+                if !self.shell_arg_allowed_in_workspace(base_dir, arg) {
                     return false;
                 }
             }
@@ -930,7 +964,10 @@ fn has_forbidden_shell_syntax(cmd: &str) -> bool {
                 '\'' | '"' => quote = Some(c),
                 ';' | '|' | '&' | '`' | '>' | '<' | '(' | ')' | '{' | '}' | '$' | '*' | '?'
                 | '[' | ']' | '~' | '!' | '#' | '%' | '^' | '@' => return true,
-                #[cfg(not(windows))]
+                // Reject unquoted backslashes on all platforms (including Windows):
+                // `split_flags` treats `\` as an escape while Windows shells treat
+                // it as a path separator, so token validation could otherwise diverge
+                // from the command actually executed.
                 '\\' => return true,
                 _ => {}
             },
@@ -1791,6 +1828,107 @@ while True:
         );
         managed.managed_approval_required = Some(true);
         assert!(is_user_not_available(&allow_all.evaluate(&managed)));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Shell workingDirectory / cwd / resolvedWorkingDirectory relative to
+    // workspace subdirectory and escape attempts, plus short option bundles with
+    // embedded path markers (`-C/etc`, `-f../secret`, `-o~/x`).
+    #[test]
+    fn shell_policy_resolves_relative_args_against_working_directory_and_blocks_short_option_paths()
+    {
+        let root =
+            std::env::temp_dir().join(format!("sokki-copilot-agent-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("workspace");
+        let sub = ws.join("sub");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(ws.join("root-note.md"), "ok").unwrap();
+        std::fs::write(sub.join("local.md"), "ok").unwrap();
+        std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.join("secret.txt"), sub.join("sublink")).unwrap();
+        }
+
+        let policy = AgentPolicy::from_flags(&ws, &["sokki search"], None, None).unwrap();
+
+        // Working directory outside workspace via `workingDirectory` or `cwd` is rejected.
+        for key in ["resolvedWorkingDirectory", "workingDirectory", "cwd"] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({
+                    key: outside.to_string_lossy(),
+                    "fullCommandText": "sokki search foo"
+                }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&req)),
+                "shell {key} outside workspace must be rejected"
+            );
+        }
+
+        // In `ws/sub`, `../root-note.md` resolves to `ws/root-note.md` (inside workspace -> allowed),
+        // while `../../outside/secret.txt` escapes workspace (-> rejected).
+        let ok_parent = make_req(
+            PermissionRequestKind::Shell,
+            json!({
+                "workingDirectory": sub.to_string_lossy(),
+                "fullCommandText": "sokki search ../root-note.md"
+            }),
+        );
+        assert!(is_approved(&policy.evaluate(&ok_parent)));
+
+        let escape_parent = make_req(
+            PermissionRequestKind::Shell,
+            json!({
+                "workingDirectory": sub.to_string_lossy(),
+                "fullCommandText": "sokki search ../../outside/secret.txt"
+            }),
+        );
+        assert!(is_rejected(&policy.evaluate(&escape_parent)));
+
+        // Symlink inside `ws/sub` pointing outside workspace must be rejected when cwd is `ws/sub`.
+        #[cfg(unix)]
+        {
+            let sub_symlink = make_req(
+                PermissionRequestKind::Shell,
+                json!({
+                    "cwd": sub.to_string_lossy(),
+                    "fullCommandText": "sokki search sublink"
+                }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&sub_symlink)),
+                "bare symlink inside subdirectory cwd pointing outside workspace must be rejected"
+            );
+        }
+
+        // Short-option bundles embedding paths / traversal / home / Windows drives are rejected,
+        // and unquoted backslashes are rejected on all platforms so tokenization cannot diverge
+        // from Windows shell path parsing.
+        for cmd in [
+            "sokki search -C/etc/passwd",
+            "sokki search -f../outside/secret.txt",
+            "sokki search -o~/secret",
+            "sokki search -IC:\\Windows\\win.ini",
+            "sokki search .\\local.md",
+            "sokki search C:\\Windows\\win.ini",
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": cmd }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&req)),
+                "command {cmd:?} must be rejected"
+            );
+        }
+        assert!(has_forbidden_shell_syntax(r"sokki search .\local.md"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

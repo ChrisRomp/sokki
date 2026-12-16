@@ -32,41 +32,67 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
     const installed = [claude, copilot].filter(
       (c): c is NonNullable<typeof c> => Boolean(c),
     );
+    const rawProvider = getSetting("dictation_cleanup_cli_provider") ?? "";
+    const explicitProvider =
+      rawProvider === "claude_cli" || rawProvider === "copilot_cli"
+        ? rawProvider
+        : null;
+    const pinnedMissing =
+      enabled &&
+      explicitProvider !== null &&
+      !installed.some((c) => c.provider === explicitProvider);
     // Signed out: offered again once signed in (Modelle › Sprachmodell
     // shows the sign-in). Kept while on, so it can be turned off or switched
     // explicitly without silently flipping to another installed provider.
+    // When an explicitly pinned CLI was uninstalled while enabled, keep showing
+    // that pinned provider as unavailable and let the user explicitly switch.
     const choices = enabled ? installed : signedIn;
-    if (!cleanup || choices.length === 0) {
+    if (!cleanup || (choices.length === 0 && !pinnedMissing)) {
       return null;
     }
-    const rawProvider = getSetting("dictation_cleanup_cli_provider") ?? "";
     const meetingsProvider = getSetting("meetings")?.llm_provider ?? "";
     const preferredOrder =
       meetingsProvider === "copilot_cli"
         ? (["copilot_cli", "claude_cli"] as const)
         : (["claude_cli", "copilot_cli"] as const);
-    const activeProvider =
-      rawProvider === "claude_cli" || rawProvider === "copilot_cli"
-        ? choices.some((c) => c.provider === rawProvider)
-          ? rawProvider
+    const activeProvider = pinnedMissing
+      ? explicitProvider
+      : explicitProvider !== null
+        ? choices.some((c) => c.provider === explicitProvider)
+          ? explicitProvider
           : choices[0].provider
         : (preferredOrder.find((p) => choices.some((c) => c.provider === p)) ??
           choices[0].provider);
+    const providerName = (provider: string) =>
+      provider === "copilot_cli" ? "GitHub Copilot" : "Claude Code";
+    const selectOptions = pinnedMissing
+      ? [
+          { provider: explicitProvider, unavailable: true },
+          ...choices.map((c) => ({ provider: c.provider, unavailable: false })),
+        ]
+      : choices.map((c) => ({ provider: c.provider, unavailable: false }));
     const isCopilot = activeProvider === "copilot_cli";
     const label = t(
       isCopilot
         ? "sokki.settings.cleanupCopilot"
         : "sokki.settings.cleanupClaude",
     );
-    const description = t(
-      isCopilot
-        ? none
-          ? "sokki.settings.cleanupCopilotDescriptionNone"
-          : "sokki.settings.cleanupCopilotDescription"
-        : none
-          ? "sokki.settings.cleanupClaudeDescriptionNone"
-          : "sokki.settings.cleanupClaudeDescription",
-    );
+    const description = pinnedMissing
+      ? t(
+          none
+            ? "sokki.settings.cleanupCliUnavailableDescriptionNone"
+            : "sokki.settings.cleanupCliUnavailableDescription",
+          { provider: providerName(activeProvider) },
+        )
+      : t(
+          isCopilot
+            ? none
+              ? "sokki.settings.cleanupCopilotDescriptionNone"
+              : "sokki.settings.cleanupCopilotDescription"
+            : none
+              ? "sokki.settings.cleanupClaudeDescriptionNone"
+              : "sokki.settings.cleanupClaudeDescription",
+        );
     return (
       <SettingContainer
         title={label}
@@ -75,7 +101,7 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
         grouped={grouped}
       >
         <div className="flex items-center gap-2">
-          {choices.length > 1 && (
+          {selectOptions.length > 1 && (
             <select
               aria-label={t("sokki.settings.cleanupCliProvider")}
               className="h-7 rounded-md bg-wash text-[12px] px-2 cursor-pointer"
@@ -85,11 +111,13 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
                 updateSetting("dictation_cleanup_cli_provider", e.target.value)
               }
             >
-              {choices.map((c) => (
+              {selectOptions.map((c) => (
                 <option key={c.provider} value={c.provider}>
-                  {c.provider === "copilot_cli"
-                    ? "GitHub Copilot"
-                    : "Claude Code"}
+                  {c.unavailable
+                    ? t("sokki.settings.cleanupCliUnavailableOption", {
+                        provider: providerName(c.provider),
+                      })
+                    : providerName(c.provider)}
                 </option>
               ))}
             </select>
@@ -98,14 +126,20 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
             checked={enabled}
             onChange={async (next) => {
               if (next && rawProvider !== activeProvider) {
-                await updateSetting(
+                const ok = await updateSetting(
                   "dictation_cleanup_cli_provider",
                   activeProvider,
                 );
+                if (!ok) {
+                  return;
+                }
               }
               await updateSetting("dictation_cleanup_cli", next);
             }}
-            disabled={isUpdating("dictation_cleanup_cli")}
+            disabled={
+              isUpdating("dictation_cleanup_cli") ||
+              isUpdating("dictation_cleanup_cli_provider")
+            }
             ariaLabel={label}
           />
         </div>
