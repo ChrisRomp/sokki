@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · daha hızlı",
         "default": "Codex varsayılanı",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Copilot modelleri yüklenemedi. Auto çalışmaya devam ediyor.",
         "uses": "Özetleri ve başlıkları, ileride yanıtları ve analizleri yazar. Dikteler bu Mac'te kalır.",
         "ready": "Hazır. Dökümler {{vendor}}'a gider.",
         "signedOutLine": "{{name}} oturumu kapalı. Giriş yapana kadar Gemma bu Mac'te yazar.",

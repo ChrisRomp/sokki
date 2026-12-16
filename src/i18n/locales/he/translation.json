@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · מהיר יותר",
         "default": "ברירת המחדל של Codex",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "לא ניתן היה לטעון את דגמי Copilot. מצב Auto עדיין עובד.",
         "uses": "כותב סיכומים וכותרות, ובהמשך גם תשובות וניתוחים. הכתבות נשארות ב-Mac הזה.",
         "ready": "מוכן. התמלילים עוברים ל-{{vendor}}.",
         "signedOutLine": "{{name}} מנותק. עד שתתחבר, Gemma כותב ב-Mac הזה.",

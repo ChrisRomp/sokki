@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · أسرع",
         "default": "الافتراضي في Codex",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "تعذّر تحميل نماذج Copilot. لا يزال الوضع التلقائي يعمل.",
         "uses": "يكتب الملخصات والعناوين، ولاحقًا الإجابات والتحليلات. تبقى الإملاءات على هذا الـMac.",
         "ready": "جاهز. تذهب النصوص إلى {{vendor}}.",
         "signedOutLine": "{{name}} مسجّل الخروج. حتى تسجّل الدخول، يكتب Gemma على هذا الـMac.",

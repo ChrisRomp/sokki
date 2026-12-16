@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · छिटो",
         "default": "Codex पूर्वनिर्धारित",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "तपाईंका Copilot मोडेलहरू लोड गर्न सकिएन। Auto अझै काम गर्छ।",
         "uses": "सारांश र शीर्षक लेख्छ, पछि जवाफ र विश्लेषण पनि। डिक्टेसन यो Mac मै रहन्छ।",
         "ready": "तयार। ट्रान्सक्रिप्ट {{vendor}} मा जान्छन्।",
         "signedOutLine": "{{name}} साइन आउट छ। साइन इन नगरेसम्म यो Mac मा Gemma ले लेख्छ।",

@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · तेज़",
         "default": "Codex डिफ़ॉल्ट",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "आपके Copilot मॉडल लोड नहीं हो सके। Auto अब भी काम करता है।",
         "uses": "सारांश और शीर्षक लिखता है, बाद में जवाब और विश्लेषण भी. डिक्टेशन इस Mac पर रहते हैं.",
         "ready": "तैयार. ट्रांसक्रिप्ट {{vendor}} को जाते हैं.",
         "signedOutLine": "{{name}} साइन आउट है. साइन इन करने तक इस Mac पर Gemma लिखता है.",

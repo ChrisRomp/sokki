@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · rychlejší",
         "default": "Výchozí Codex",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Nepodařilo se načíst modely Copilot. Auto nadále funguje.",
         "uses": "Píše shrnutí a názvy, později i odpovědi a analýzy. Diktáty zůstávají na tomto Macu.",
         "ready": "Připraveno. Přepisy jdou do {{vendor}}.",
         "signedOutLine": "{{name}} je odhlášené. Dokud se nepřihlásíš, píše Gemma na tomto Macu.",

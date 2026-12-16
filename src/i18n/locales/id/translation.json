@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · lebih cepat",
         "default": "Default Codex",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Tidak dapat memuat model Copilot Anda. Auto tetap berfungsi.",
         "uses": "Menulis ringkasan dan judul, nanti juga jawaban dan analisis. Dikte tetap di Mac ini.",
         "ready": "Siap. Transkrip dikirim ke {{vendor}}.",
         "signedOutLine": "{{name}} sedang keluar. Sampai kamu masuk, Gemma di Mac ini yang menulis.",

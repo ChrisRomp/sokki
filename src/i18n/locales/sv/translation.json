@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · snabbare",
         "default": "Codex standard",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Kunde inte läsa in dina Copilot-modeller. Auto fungerar fortfarande.",
         "uses": "Skriver sammanfattningar och titlar, senare även svar och analyser. Dikteringar stannar på den här Macen.",
         "ready": "Klart. Transkript går till {{vendor}}.",
         "signedOutLine": "{{name}} är utloggad. Tills du loggar in skriver Gemma på den här Macen.",

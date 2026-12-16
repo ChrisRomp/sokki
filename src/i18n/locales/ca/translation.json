@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · més ràpid",
         "default": "Per defecte de Codex",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "No s'han pogut carregar els models de Copilot. Auto continua funcionant.",
         "uses": "Escriu resums i títols, i després respostes i anàlisis. Els dictats es queden en aquest Mac.",
         "ready": "A punt. Les transcripcions van a {{vendor}}.",
         "signedOutLine": "{{name}} no té la sessió iniciada. Fins que no l’iniciïs, escriu Gemma en aquest Mac.",

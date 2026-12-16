@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · 更快",
         "default": "Codex 預設",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "無法載入你的 Copilot 模型。Auto 仍可正常使用。",
         "uses": "撰寫摘要和標題，之後還有回答和分析。聽寫留在這台 Mac 上。",
         "ready": "就緒。逐字稿傳送給 {{vendor}}。",
         "signedOutLine": "{{name}} 已登出。在你登入前，由這台 Mac 上的 Gemma 撰寫。",

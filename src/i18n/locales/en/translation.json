@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · faster",
         "default": "Codex default",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Couldn't load your Copilot models. Auto still works.",
         "uses": "Writes summaries and titles, and later your answers and analyses. Dictations stay on this Mac unless you turn on “Clean up with Claude” in Settings.",
         "ready": "Ready. Transcripts go to {{vendor}}.",
         "signedOutLine": "{{name}} is signed out. Until you sign in, Gemma on this Mac writes.",

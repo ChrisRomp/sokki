@@ -156,7 +156,7 @@ pub fn extract_json_payload(raw: &str) -> Result<String, CopilotError> {
 
     Err(CopilotError::new(
         FailureKind::Failed,
-        format!("model output was not valid JSON: {}", shorten(trimmed)),
+        "model output was not valid JSON",
     ))
 }
 
@@ -253,10 +253,12 @@ mod tests {
         let fenced = "```json\n{\"summary\":\"ok\"}\n```";
         assert_eq!(extract_json_payload(fenced).unwrap(), r#"{"summary":"ok"}"#);
 
-        assert_eq!(
-            extract_json_payload("not json at all").unwrap_err().failure,
-            FailureKind::Failed
-        );
+        let bad =
+            extract_json_payload("Confidential meeting transcript: secret revenue").unwrap_err();
+        assert_eq!(bad.failure, FailureKind::Failed);
+        assert_eq!(bad.detail, "model output was not valid JSON");
+        assert!(!bad.to_string().contains("Confidential"));
+        assert!(!bad.to_string().contains("secret revenue"));
         assert_eq!(
             extract_json_payload("   ").unwrap_err().failure,
             FailureKind::Failed

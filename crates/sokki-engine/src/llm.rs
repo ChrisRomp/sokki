@@ -715,26 +715,163 @@ pub fn found_clis() -> Vec<FoundCli> {
 }
 
 /// Cached Copilot model catalog (5-minute TTL, keyed by binary path) so
-/// Settings re-renders do not spawn `copilot --server` repeatedly.
+/// Settings re-renders do not spawn `copilot --server` repeatedly, with
+/// singleflight coalescing so concurrent cold-cache requests spawn at most one
+/// server.
 struct CopilotModelsCache {
     binary: PathBuf,
     fetched_at: std::time::Instant,
     models: Vec<meeting_core::cli_llm::CopilotModel>,
 }
 
+struct CopilotCatalogState {
+    entry: Option<CopilotModelsCache>,
+    in_flight: Option<PathBuf>,
+    generation: u64,
+    forget_gen: u64,
+    last_outcome: Option<(
+        u64,
+        PathBuf,
+        std::result::Result<Vec<meeting_core::cli_llm::CopilotModel>, String>,
+    )>,
+}
+
+struct CopilotCatalogCache {
+    state: std::sync::Mutex<CopilotCatalogState>,
+    cvar: std::sync::Condvar,
+}
+
+impl CopilotCatalogCache {
+    fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new(CopilotCatalogState {
+                entry: None,
+                in_flight: None,
+                generation: 0,
+                forget_gen: 0,
+                last_outcome: None,
+            }),
+            cvar: std::sync::Condvar::new(),
+        }
+    }
+
+    fn forget(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.entry = None;
+        st.last_outcome = None;
+        st.forget_gen = st.forget_gen.wrapping_add(1);
+        self.cvar.notify_all();
+    }
+
+    fn get_or_fetch<F, C>(
+        &self,
+        path: &std::path::Path,
+        force: bool,
+        ttl: Duration,
+        now: C,
+        fetch: F,
+    ) -> Result<Vec<meeting_core::cli_llm::CopilotModel>>
+    where
+        F: Fn(&std::path::Path) -> Result<Vec<meeting_core::cli_llm::CopilotModel>>,
+        C: Fn() -> std::time::Instant,
+    {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let seen_forget = loop {
+            if !force {
+                if let Some(entry) = st.entry.as_ref() {
+                    if entry.binary == path
+                        && now().saturating_duration_since(entry.fetched_at) < ttl
+                    {
+                        return Ok(entry.models.clone());
+                    }
+                }
+            }
+            if st.in_flight.as_deref() == Some(path) {
+                let observed_gen = st.generation;
+                while st.in_flight.as_deref() == Some(path) && st.generation == observed_gen {
+                    st = self.cvar.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+                if !force {
+                    if let Some((gen, ref bin, ref outcome)) = st.last_outcome {
+                        if gen > observed_gen && bin == path {
+                            return match outcome {
+                                Ok(models) => Ok(models.clone()),
+                                Err(msg) => Err(anyhow::anyhow!("{msg}")),
+                            };
+                        }
+                    }
+                }
+                continue;
+            }
+            if st.in_flight.is_some() {
+                st = self.cvar.wait(st).unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            st.in_flight = Some(path.to_path_buf());
+            break st.forget_gen;
+        };
+        drop(st);
+
+        struct InFlightGuard<'a> {
+            cache: &'a CopilotCatalogCache,
+            armed: bool,
+        }
+        impl Drop for InFlightGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    let mut st = self.cache.state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.in_flight = None;
+                    st.generation = st.generation.wrapping_add(1);
+                    self.cache.cvar.notify_all();
+                }
+            }
+        }
+
+        let mut guard = InFlightGuard {
+            cache: self,
+            armed: true,
+        };
+        let res = fetch(path);
+
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.armed = false;
+        st.in_flight = None;
+        st.generation = st.generation.wrapping_add(1);
+        let gen = st.generation;
+        if st.forget_gen == seen_forget {
+            match &res {
+                Ok(models) => {
+                    st.entry = Some(CopilotModelsCache {
+                        binary: path.to_path_buf(),
+                        fetched_at: now(),
+                        models: models.clone(),
+                    });
+                    st.last_outcome = Some((gen, path.to_path_buf(), Ok(models.clone())));
+                }
+                Err(e) => {
+                    st.last_outcome = Some((gen, path.to_path_buf(), Err(format!("{e:#}"))));
+                }
+            }
+        }
+        self.cvar.notify_all();
+        res
+    }
+}
+
 const COPILOT_MODELS_TTL: Duration = Duration::from_secs(300);
 
-static COPILOT_MODELS: std::sync::LazyLock<std::sync::Mutex<Option<CopilotModelsCache>>> =
-    std::sync::LazyLock::new(Default::default);
+static COPILOT_MODELS: std::sync::LazyLock<CopilotCatalogCache> =
+    std::sync::LazyLock::new(CopilotCatalogCache::new);
 
 /// Clears the cached GitHub Copilot model list (e.g. after sign-in or CLI install).
 pub fn forget_copilot_models() {
-    *COPILOT_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    COPILOT_MODELS.forget();
 }
 
 /// Lists available GitHub Copilot models from the local `copilot` CLI via
 /// JSON-RPC without spending tokens. Results are cached for 5 minutes per
-/// binary path unless `force` is true.
+/// binary path unless `force` is true, and concurrent cold-cache requests are
+/// coalesced so at most one `copilot` server is spawned.
 pub fn copilot_models(
     s: &LlmSettings,
     force: bool,
@@ -746,21 +883,13 @@ pub fn copilot_models(
     };
     let path = find_cli(CliKind::Copilot, explicit)
         .ok_or_else(|| anyhow::anyhow!("GitHub Copilot CLI not found"))?;
-    if !force {
-        let guard = COPILOT_MODELS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.as_ref() {
-            if entry.binary == path && entry.fetched_at.elapsed() < COPILOT_MODELS_TTL {
-                return Ok(entry.models.clone());
-            }
-        }
-    }
-    let models = meeting_core::cli_llm::copilot_models(&path)?;
-    *COPILOT_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(CopilotModelsCache {
-        binary: path,
-        fetched_at: std::time::Instant::now(),
-        models: models.clone(),
-    });
-    Ok(models)
+    COPILOT_MODELS.get_or_fetch(
+        &path,
+        force,
+        COPILOT_MODELS_TTL,
+        std::time::Instant::now,
+        meeting_core::cli_llm::copilot_models,
+    )
 }
 
 // ------------------------------------------------------- Claude Code logins
@@ -2453,5 +2582,120 @@ mod tests {
         assert_eq!(model_key(&s), "copilot_cli|");
         assert_eq!(check(&s, "Ich", false).state, "no_cli");
         assert!(copilot_models(&s, true).is_err());
+    }
+
+    #[test]
+    fn copilot_catalog_cache_hits_expires_forces_switches_binary_and_forgets() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let cache = CopilotCatalogCache::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let base = std::time::Instant::now();
+        let clock = Arc::new(Mutex::new(base));
+        let ttl = Duration::from_secs(300);
+        let bin_a = PathBuf::from("/opt/homebrew/bin/copilot");
+        let bin_b = PathBuf::from("/usr/local/bin/copilot");
+
+        let now = || *clock.lock().unwrap();
+        let fetch = |p: &std::path::Path| {
+            let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(vec![meeting_core::cli_llm::CopilotModel {
+                id: format!("model-{n}-{}", p.display()),
+                name: format!("Model {n}"),
+                is_auto: false,
+            }])
+        };
+
+        // 1. Cold fetch populates cache; second call within TTL hits cache.
+        let first = cache.get_or_fetch(&bin_a, false, ttl, now, fetch).unwrap();
+        let second = cache.get_or_fetch(&bin_a, false, ttl, now, fetch).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(first, second);
+
+        // 2. Forced refresh bypasses fresh cache and updates the cached value.
+        let forced = cache.get_or_fetch(&bin_a, true, ttl, now, fetch).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_ne!(forced, first);
+        let cached_after_force = cache.get_or_fetch(&bin_a, false, ttl, now, fetch).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(cached_after_force, forced);
+
+        // 3. Expiry past TTL triggers a fresh fetch.
+        *clock.lock().unwrap() = base + Duration::from_secs(301);
+        let expired = cache.get_or_fetch(&bin_a, false, ttl, now, fetch).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_ne!(expired, forced);
+
+        // 4. Switching binary path misses the cache and replaces the entry.
+        let other_bin = cache.get_or_fetch(&bin_b, false, ttl, now, fetch).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        assert!(other_bin[0].id.contains("/usr/local/bin/copilot"));
+
+        // 5. forget() clears the cache (as after sign-in), forcing a fresh fetch.
+        cache.forget();
+        let after_forget = cache.get_or_fetch(&bin_b, false, ttl, now, fetch).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+        assert_ne!(after_forget, other_bin);
+    }
+
+    #[test]
+    fn copilot_catalog_cache_coalesces_concurrent_cold_fetches() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let cache = Arc::new(CopilotCatalogCache::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Barrier::new(2));
+        let bin = Arc::new(PathBuf::from("/opt/homebrew/bin/copilot"));
+
+        let c1 = Arc::clone(&cache);
+        let calls1 = Arc::clone(&calls);
+        let entered1 = Arc::clone(&entered);
+        let bin1 = Arc::clone(&bin);
+
+        let t1 = std::thread::spawn(move || {
+            c1.get_or_fetch(
+                &bin1,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls1.fetch_add(1, Ordering::SeqCst);
+                    entered1.wait();
+                    std::thread::sleep(Duration::from_millis(80));
+                    Ok(vec![meeting_core::cli_llm::CopilotModel {
+                        id: "claude-sonnet-4.6".into(),
+                        name: "Claude Sonnet 4.6".into(),
+                        is_auto: false,
+                    }])
+                },
+            )
+            .unwrap()
+        });
+
+        // Wait until t1 is inside the fetcher, then launch a concurrent caller.
+        entered.wait();
+        let r2 = cache
+            .get_or_fetch(
+                &bin,
+                false,
+                Duration::from_secs(300),
+                std::time::Instant::now,
+                |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![])
+                },
+            )
+            .unwrap();
+        let r1 = t1.join().unwrap();
+
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "concurrent cold requests must coalesce into a single fetch"
+        );
+        assert_eq!(r1, r2);
+        assert_eq!(r2[0].id, "claude-sonnet-4.6");
     }
 }

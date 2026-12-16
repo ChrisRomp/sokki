@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · schneller",
         "default": "Codex-Standard",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Copilot-Modelle konnten nicht geladen werden. Auto funktioniert weiter.",
         "uses": "Schreibt Zusammenfassungen und Titel, später auch Antworten und Auswertungen. Diktate bleiben auf diesem Mac, außer du schaltest in den Einstellungen „Mit Claude aufräumen“ ein.",
         "ready": "Bereit. Transkripte gehen an {{vendor}}.",
         "signedOutLine": "{{name}} ist abgemeldet. Bis du dich anmeldest, schreibt Gemma auf diesem Mac.",

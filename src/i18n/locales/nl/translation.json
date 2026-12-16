@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · sneller",
         "default": "Codex-standaard",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Kon je Copilot-modellen niet laden. Auto blijft werken.",
         "uses": "Schrijft samenvattingen en titels, later ook antwoorden en analyses. Dictaten blijven op deze Mac.",
         "ready": "Klaar. Transcripten gaan naar {{vendor}}.",
         "signedOutLine": "{{name}} is afgemeld. Tot je inlogt, schrijft Gemma op deze Mac.",

@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · 더 빠름",
         "default": "Codex 기본값",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Copilot 모델을 불러오지 못했습니다. Auto는 계속 작동합니다.",
         "uses": "요약과 제목을 쓰고, 나중에는 답변과 분석도 합니다. 받아쓰기는 이 Mac에 남습니다.",
         "ready": "준비됨. 대화록은 {{vendor}}로 전송됩니다.",
         "signedOutLine": "{{name}}가 로그아웃되었습니다. 로그인할 때까지 이 Mac의 Gemma가 씁니다.",

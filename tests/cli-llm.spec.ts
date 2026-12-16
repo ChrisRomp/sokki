@@ -339,3 +339,52 @@ test("GitHub Copilot: consent, dynamic model selector, and no duplicate row", as
     summary_enabled: true,
   });
 });
+
+test("GitHub Copilot: single mount fetch, focus forces refresh, error keeps models with retry", async ({
+  page,
+}) => {
+  await languageTab(page, {
+    meetingSettings: {
+      summary_enabled: true,
+      llm_provider: "copilot_cli",
+      cli_model: "gpt-5.4",
+    },
+    extra: { find_llm_clis: [COPILOT] },
+  });
+  const select = page.locator("[data-copilot-model-select]");
+  await expect(select).toBeVisible();
+  await expect(select.locator('option[value="gpt-5.4"]')).toHaveText("GPT-5.4");
+  // Mount fetches the catalog once per CliSelected status refresh (no duplicate
+  // mount effect in useCopilotModels; StrictMode may run effects twice in dev).
+  const statusCalls = await calls(page, "meeting_llm_status");
+  let modelCalls = await calls(page, "list_copilot_models");
+  expect(modelCalls).toHaveLength(statusCalls.length);
+  for (const call of modelCalls) {
+    expect(call[1]).toEqual({ force: false });
+  }
+
+  // Simulate catalog failure on window focus (e.g. returning from Terminal):
+  // focus calls list_copilot_models with force=true, keeps the loaded list,
+  // and surfaces an error with a Recheck button.
+  await page.evaluate(() => {
+    (window as any).__copilotModelsError = "network timeout";
+    window.dispatchEvent(new Event("focus"));
+  });
+  const errBanner = page.locator("[data-copilot-models-error]");
+  await expect(errBanner).toBeVisible();
+  await expect(select.locator('option[value="gpt-5.4"]')).toHaveText("GPT-5.4");
+  await expect(select.locator('option[value="claude-sonnet-4.6"]')).toHaveText(
+    "Claude Sonnet 4.6",
+  );
+  modelCalls = await calls(page, "list_copilot_models");
+  expect(modelCalls.at(-1)[1]).toEqual({ force: true });
+
+  // Clearing the error and clicking retry forces a refresh and clears the banner.
+  await page.evaluate(() => {
+    (window as any).__copilotModelsError = null;
+  });
+  await errBanner.getByRole("button").click();
+  await expect(errBanner).toHaveCount(0);
+  modelCalls = await calls(page, "list_copilot_models");
+  expect(modelCalls.at(-1)[1]).toEqual({ force: true });
+});

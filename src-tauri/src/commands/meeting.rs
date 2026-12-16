@@ -976,6 +976,9 @@ pub async fn list_copilot_models(
 pub async fn open_cli_login(app: AppHandle, provider: String) -> Result<(), String> {
     let m = crate::settings::get_settings(&app).meetings;
     let kind = sokki_engine::llm::cli_kind(&provider).ok_or("not a CLI provider")?;
+    if kind == meeting_core::cli_llm::CliKind::Copilot {
+        sokki_engine::llm::forget_copilot_models();
+    }
     let path = tauri::async_runtime::spawn_blocking(move || {
         sokki_engine::llm::find_cli(kind, &m.cli_path)
     })

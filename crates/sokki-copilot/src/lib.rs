@@ -41,6 +41,9 @@ pub struct Request<'a> {
     pub timeout: Duration,
     /// Run at macOS background QoS (`taskpolicy -b`) while a meeting records.
     pub background: bool,
+    /// Optional `PATH` override so npm/nvm/Homebrew launchers find their runtime
+    /// even when Sokki was started from Finder with a minimal `PATH`.
+    pub env_path: Option<&'a str>,
 }
 
 /// Successful response from a Copilot SDK turn.
@@ -115,26 +118,50 @@ pub fn run(req: &Request<'_>) -> Result<Answer, CopilotError> {
 
 /// Check zero-token authentication status via `auth.getStatus`.
 pub fn auth_status(binary: &Path) -> Result<CopilotAuth, CopilotError> {
+    auth_status_with_path(binary, None)
+}
+
+/// Check zero-token authentication status via `auth.getStatus` with an explicit child `PATH`.
+pub fn auth_status_with_path(
+    binary: &Path,
+    env_path: Option<&str>,
+) -> Result<CopilotAuth, CopilotError> {
     let rt = runtime()?;
-    rt.block_on(auth_status_async(binary))
+    rt.block_on(auth_status_async(binary, env_path))
 }
 
 /// List models available to the signed-in Copilot account via `models.list`.
 pub fn list_models(binary: &Path) -> Result<Vec<CopilotModel>, CopilotError> {
+    list_models_with_path(binary, None)
+}
+
+/// List models available to the signed-in Copilot account via `models.list` with an explicit child `PATH`.
+pub fn list_models_with_path(
+    binary: &Path,
+    env_path: Option<&str>,
+) -> Result<Vec<CopilotModel>, CopilotError> {
     let rt = runtime()?;
-    rt.block_on(list_models_async(binary))
+    rt.block_on(list_models_async(binary, env_path))
 }
 
 /// Inspect zero-token account quota status via `account.getQuota`.
 pub fn quota_status(binary: &Path) -> Result<QuotaStatus, CopilotError> {
+    quota_status_with_path(binary, None)
+}
+
+/// Inspect zero-token account quota status via `account.getQuota` with an explicit child `PATH`.
+pub fn quota_status_with_path(
+    binary: &Path,
+    env_path: Option<&str>,
+) -> Result<QuotaStatus, CopilotError> {
     let rt = runtime()?;
-    rt.block_on(quota_status_async(binary))
+    rt.block_on(quota_status_async(binary, env_path))
 }
 
 async fn run_async(req: &Request<'_>) -> Result<Answer, CopilotError> {
     let started = Instant::now();
     let (client, guard, work_dir, config_dir) =
-        transport::spawn_client(req.binary, req.background, STARTUP_TIMEOUT).await?;
+        transport::spawn_client(req.binary, req.background, STARTUP_TIMEOUT, req.env_path).await?;
 
     let result = run_on_client(&client, req, &work_dir, &config_dir, started).await;
     let stderr = guard.stderr_summary();
@@ -237,8 +264,12 @@ async fn run_on_client(
     })
 }
 
-async fn auth_status_async(binary: &Path) -> Result<CopilotAuth, CopilotError> {
-    let (client, guard, _, _) = transport::spawn_client(binary, false, STARTUP_TIMEOUT).await?;
+async fn auth_status_async(
+    binary: &Path,
+    env_path: Option<&str>,
+) -> Result<CopilotAuth, CopilotError> {
+    let (client, guard, _, _) =
+        transport::spawn_client(binary, false, STARTUP_TIMEOUT, env_path).await?;
     let res = auth_status_on_client(&client).await;
     let stderr = guard.stderr_summary();
     guard.shutdown(client).await;
@@ -259,8 +290,12 @@ async fn auth_status_on_client(client: &Client) -> Result<CopilotAuth, CopilotEr
     })
 }
 
-async fn list_models_async(binary: &Path) -> Result<Vec<CopilotModel>, CopilotError> {
-    let (client, guard, _, _) = transport::spawn_client(binary, false, STARTUP_TIMEOUT).await?;
+async fn list_models_async(
+    binary: &Path,
+    env_path: Option<&str>,
+) -> Result<Vec<CopilotModel>, CopilotError> {
+    let (client, guard, _, _) =
+        transport::spawn_client(binary, false, STARTUP_TIMEOUT, env_path).await?;
     let res = list_models_on_client(&client).await;
     let stderr = guard.stderr_summary();
     guard.shutdown(client).await;
@@ -288,8 +323,12 @@ async fn list_models_on_client(client: &Client) -> Result<Vec<CopilotModel>, Cop
     Ok(models)
 }
 
-async fn quota_status_async(binary: &Path) -> Result<QuotaStatus, CopilotError> {
-    let (client, guard, _, _) = transport::spawn_client(binary, false, STARTUP_TIMEOUT).await?;
+async fn quota_status_async(
+    binary: &Path,
+    env_path: Option<&str>,
+) -> Result<QuotaStatus, CopilotError> {
+    let (client, guard, _, _) =
+        transport::spawn_client(binary, false, STARTUP_TIMEOUT, env_path).await?;
     let res = quota_status_on_client(&client).await;
     let stderr = guard.stderr_summary();
     guard.shutdown(client).await;
@@ -625,6 +664,7 @@ mod tests {
             schema: Some(&schema),
             timeout: Duration::from_secs(5),
             background: false,
+            env_path: None,
         };
         let ans = run_on_client(&client, &req, &temp, &temp, Instant::now())
             .await

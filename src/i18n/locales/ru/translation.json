@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · быстрее",
         "default": "Codex по умолчанию",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Не удалось загрузить модели Copilot. Режим Auto продолжает работать.",
         "uses": "Пишет сводки и заголовки, позже — ответы и анализ. Диктовки остаются на этом Mac.",
         "ready": "Готово. Расшифровки уходят в {{vendor}}.",
         "signedOutLine": "{{name}}: выход из аккаунта. Пока ты не войдёшь, пишет Gemma на этом Mac.",

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -423,21 +423,47 @@ export const ClaudeLogins: React.FC<{ logins: ClaudeLogin[] }> = ({
 
 /** Models available under the signed-in GitHub Copilot account
  * (`list_copilot_models`). Cached for 5 minutes in the engine; spends no
- * tokens. */
+ * tokens. Callers own when to fetch so mount and status refreshes do not
+ * duplicate cold-cache RPCs. */
 export function useCopilotModels(enabled: boolean) {
   const [models, setModels] = useState<CopilotModelChoice[] | null>(null);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled) {
+      reqIdRef.current += 1;
+      setError(false);
+      setLoading(false);
+    }
+  }, [enabled]);
+
   const refresh = useCallback(
     async (force = false) => {
       if (!enabled) return;
-      const r = await commands.listCopilotModels(force);
-      setModels(r.status === "ok" ? (r.data ?? []) : []);
+      const id = ++reqIdRef.current;
+      setLoading(true);
+      try {
+        const r = await commands.listCopilotModels(force);
+        if (id !== reqIdRef.current) return;
+        if (r.status === "ok") {
+          setModels(r.data ?? []);
+          setError(false);
+        } else {
+          // Keep any previously loaded model list intact and surface retry.
+          setError(true);
+        }
+      } catch {
+        if (id !== reqIdRef.current) return;
+        setError(true);
+      } finally {
+        if (id === reqIdRef.current) setLoading(false);
+      }
     },
     [enabled],
   );
-  useEffect(() => {
-    void refresh(false);
-  }, [refresh]);
-  return { models, refresh };
+  return { models, error, loading, refresh };
 }
 
 /** Under the selected CLI: its model, what it writes, and its state, with
@@ -460,22 +486,30 @@ export const CliSelected: React.FC<{
     provider === "claude_cli",
   );
   const isCopilot = provider === "copilot_cli";
-  const { models: copilotModels, refresh: refreshCopilotModels } =
-    useCopilotModels(isCopilot && showModels);
+  const {
+    models: copilotModels,
+    error: copilotModelsError,
+    loading: copilotModelsLoading,
+    refresh: refreshCopilotModels,
+  } = useCopilotModels(isCopilot && showModels);
   const several = (logins?.length ?? 0) > 1;
-  const refresh = useCallback(async () => {
-    void refreshLogins();
-    const r = await commands.meetingLlmStatus(false);
-    if (r.status === "ok") setStatus(r.data);
-    if (isCopilot && showModels) void refreshCopilotModels(false);
-  }, [refreshLogins, isCopilot, showModels, refreshCopilotModels]);
+  const refresh = useCallback(
+    async (forceModels = false) => {
+      void refreshLogins();
+      const r = await commands.meetingLlmStatus(false);
+      if (r.status === "ok") setStatus(r.data);
+      if (isCopilot && showModels) void refreshCopilotModels(forceModels);
+    },
+    [refreshLogins, isCopilot, showModels, refreshCopilotModels],
+  );
   useEffect(() => {
-    void refresh();
+    void refresh(false);
   }, [provider, model, refresh]);
-  // Back from Terminal: check again when the window gets the focus.
+  // Back from Terminal: check again when the window gets the focus, forcing
+  // a fresh Copilot model catalog in case the user switched accounts.
   useEffect(() => {
     const again = () => {
-      void refresh();
+      void refresh(true);
       onSignedIn();
     };
     window.addEventListener("focus", again);
@@ -523,6 +557,23 @@ export const CliSelected: React.FC<{
                 </option>
               )}
             </select>
+            {copilotModelsError && (
+              <div
+                role="status"
+                data-copilot-models-error
+                className="mt-[6px] flex items-center gap-[8px] text-warning"
+              >
+                <span>{t("meetings.lm.cli.copilotModelsError")}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={copilotModelsLoading}
+                  onClick={() => void refreshCopilotModels(true)}
+                >
+                  {t("meetings.lm.recheck")}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       {showModels && !isCopilot && info.models.length > 1 && (
@@ -607,13 +658,17 @@ export const CliSelected: React.FC<{
                   variant="warning"
                   onClick={async () => {
                     await commands.retryCliNow();
-                    void refresh();
+                    void refresh(true);
                   }}
                 >
                   {t("meetings.lm.cli.tryNow")}
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void refresh(true)}
+              >
                 {t("meetings.lm.recheck")}
               </Button>
             </span>

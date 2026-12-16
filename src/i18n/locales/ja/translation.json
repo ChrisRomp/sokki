@@ -1377,6 +1377,7 @@
         "sonnet": "Sonnet · より速い",
         "default": "Codex の標準",
         "copilotAuto": "Copilot Fusion (Auto)",
+        "copilotModelsError": "Copilot モデルを読み込めませんでした。Auto は引き続き使えます。",
         "uses": "要約とタイトルを書き、のちに回答と分析も行います。音声入力はこの Mac に残ります。",
         "ready": "準備完了。文字起こしは {{vendor}} に送られます。",
         "signedOutLine": "{{name}} はサインアウトしています。サインインするまで、この Mac の Gemma が書きます。",

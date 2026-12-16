@@ -1186,6 +1186,7 @@ fn run_copilot(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
             "GitHub Copilot can't run workflows yet; use Claude Code or Codex",
         ));
     }
+    let env_path = child_path(req.binary);
     let sdk_req = sokki_copilot::Request {
         binary: req.binary,
         model: req.model,
@@ -1194,6 +1195,7 @@ fn run_copilot(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
         schema: req.schema,
         timeout: req.timeout,
         background: req.background,
+        env_path: Some(&env_path),
     };
     match sokki_copilot::run(&sdk_req) {
         Ok(ans) => {
@@ -1261,7 +1263,9 @@ pub fn copilot_models(binary: &Path) -> Result<Vec<CopilotModel>> {
             binary.display().to_string(),
         ));
     }
-    sokki_copilot::list_models(binary).map_err(|ce| anyhow!(map_copilot_error(binary, None, ce)))
+    let env_path = child_path(binary);
+    sokki_copilot::list_models_with_path(binary, Some(&env_path))
+        .map_err(|ce| anyhow!(map_copilot_error(binary, None, ce)))
 }
 
 /// The answer in a CLI's output, or its failure (a usage limit noted).
@@ -1714,11 +1718,14 @@ pub fn logged_in(kind: CliKind, binary: &Path) -> Option<bool> {
 /// Reads only what the CLI prints, never its credentials.
 pub fn auth_status(kind: CliKind, binary: &Path, account: Option<&Path>) -> Option<AuthStatus> {
     if kind == CliKind::Copilot {
-        return sokki_copilot::auth_status(binary).ok().map(|a| AuthStatus {
-            logged_in: a.logged_in,
-            email: a.login,
-            plan: a.auth_type,
-        });
+        let env_path = child_path(binary);
+        return sokki_copilot::auth_status_with_path(binary, Some(&env_path))
+            .ok()
+            .map(|a| AuthStatus {
+                logged_in: a.logged_in,
+                email: a.login,
+                plan: a.auth_type,
+            });
     }
     let mut cmd = Command::new(binary);
     match kind {
