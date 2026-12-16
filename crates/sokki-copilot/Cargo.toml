@@ -1,0 +1,14 @@
+[package]
+name = "sokki-copilot"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Synchronous out-of-process GitHub Copilot SDK bridge for Sokki"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+copilot-sdk = { version = "2.0.15", default-features = false }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
