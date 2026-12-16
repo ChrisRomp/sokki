@@ -1609,18 +1609,15 @@ impl WarmCopilot {
             }));
         };
         match self.client.ask(system, prompt, timeout) {
-            Ok(ans) => {
-                clear_account_limit(&self.binary, account.as_deref());
-                Ok(CliAnswer {
-                    text: ans.text,
-                    model: if ans.model.is_empty() {
-                        self.model.clone()
-                    } else {
-                        ans.model
-                    },
-                    elapsed: ans.elapsed,
-                })
-            }
+            Ok(ans) => Ok(CliAnswer {
+                text: ans.text,
+                model: if ans.model.is_empty() {
+                    self.model.clone()
+                } else {
+                    ans.model
+                },
+                elapsed: ans.elapsed,
+            }),
             Err(ce) => Err(anyhow!(map_copilot_error(
                 &self.binary,
                 account.as_deref(),
@@ -2394,6 +2391,102 @@ mod tests {
         assert!(held_cli.held);
         assert!(clear_limit(bin));
         assert_eq!(limited_until(CliKind::Copilot, bin), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warm_copilot_ok_does_not_clear_concurrent_cooldown() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-warm-copilot-cooldown-race-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entered = dir.join("entered");
+        let release = dir.join("release");
+        let bin = dir.join("mock-copilot-race");
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": 4}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": 4, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        open({entered:?}, "w").close()
+        while not os.path.exists({release:?}):
+            time.sleep(0.02)
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"aborted": False, "messageId": "m-1", "response": {{"id": "e1", "timestamp": "2026-12-16T00:00:00Z", "type": "assistant.message", "data": {{"messageId": "m-1", "content": "ok-reply", "model": "gpt-5.4"}}}}}}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            entered = entered.to_string_lossy().as_ref(),
+            release = release.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        clear_limit(&bin);
+        let warm = std::sync::Arc::new(WarmCopilot::new(bin.clone(), String::new()));
+        let warm_bg = std::sync::Arc::clone(&warm);
+        let t = std::thread::spawn(move || warm_bg.ask("sys", "turn", Duration::from_secs(10)));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !entered.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(entered.exists(), "in-flight ask did not reach server");
+
+        // Another concurrent turn records a rate limit while `t` is still in flight.
+        let future = now_secs() + 300;
+        let account = writing_account(CliKind::Copilot, &bin).unwrap();
+        let until = note_limit(&bin, account.as_deref(), Some(future));
+        assert_eq!(limited_until(CliKind::Copilot, &bin), Some(until));
+
+        // Release `t` so it completes with Ok: the cooldown must still hold!
+        std::fs::write(&release, "go").unwrap();
+        let ans = t.join().unwrap().expect("in-flight ask ok");
+        assert_eq!(ans.text, "ok-reply");
+        assert_eq!(
+            limited_until(CliKind::Copilot, &bin),
+            Some(until),
+            "completing an in-flight WarmCopilot::ask must not clear a concurrent cooldown"
+        );
+
+        warm.close();
+        clear_limit(&bin);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

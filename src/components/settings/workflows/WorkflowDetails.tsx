@@ -246,11 +246,11 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
         ? d.model_copilot
         : d.model_claude;
   const head =
-    (tab === "codex"
-      ? "codex exec"
-      : tab === "copilot"
-        ? "copilot --server --stdio"
-        : "claude -p") + (model ? ` --model ${model}` : "");
+    tab === "copilot"
+      ? `copilot --server --stdio${model ? ` (model: ${model})` : ""} — Sokki SDK policy:`
+      : (tab === "codex" ? "codex exec" : "claude -p") +
+        (model ? ` --model ${model}` : "") +
+        " \\";
   const agentLabel =
     tab === "codex"
       ? "Codex"
@@ -300,7 +300,7 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
         </span>
       </div>
       <div className="rounded-lg border border-line bg-[var(--vb-sidebar)] px-3 py-2 font-mono text-[12px] leading-[19px] focus-within:border-logo-primary">
-        <div className="text-ink-3 select-text">{head} \</div>
+        <div className="text-ink-3 select-text">{head}</div>
         <GrowField
           value={flags}
           className="ps-3"

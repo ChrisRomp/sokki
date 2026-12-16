@@ -1274,10 +1274,19 @@ impl<'a> Live<'a> {
             section: Some("Cloud language model"),
         });
         let cli_cleanup = self.on("dictation_cleanup_cli");
-        let cli_is_copilot = match self.text("dictation_cleanup_cli_provider").as_str() {
-            "copilot_cli" => true,
-            "claude_cli" => false,
-            _ => self.text("meetings.llm_provider") == "copilot_cli",
+        enum CleanupRecipient {
+            Copilot,
+            Claude,
+            AutoPreferCopilot,
+            AutoPreferClaude,
+        }
+        let cli_recipient = match self.text("dictation_cleanup_cli_provider").as_str() {
+            "copilot_cli" => CleanupRecipient::Copilot,
+            "claude_cli" => CleanupRecipient::Claude,
+            _ if self.text("meetings.llm_provider") == "copilot_cli" => {
+                CleanupRecipient::AutoPreferCopilot
+            }
+            _ => CleanupRecipient::AutoPreferClaude,
         };
         let pp = self.on("post_process_enabled");
         let pp_provider = self.text("post_process_provider_id");
@@ -1288,8 +1297,8 @@ impl<'a> Live<'a> {
             on: cli_cleanup || (pp && !pp_local),
             detail: {
                 let mut d = if cli_cleanup {
-                    if cli_is_copilot {
-                        format!(
+                    match cli_recipient {
+                        CleanupRecipient::Copilot => format!(
                             "\"Clean up with GitHub Copilot\" is on: the text of each dictation goes to GitHub \
                              through the person's GitHub Copilot CLI (model {}), under their GitHub Copilot account; \
                              offline or at the plan's limit, the Mac cleans up.",
@@ -1297,9 +1306,8 @@ impl<'a> Live<'a> {
                                 "" => "default".to_string(),
                                 m => m.to_string(),
                             }
-                        )
-                    } else {
-                        format!(
+                        ),
+                        CleanupRecipient::Claude => format!(
                             "\"Clean up with Claude\" is on: the text of each dictation goes to Anthropic \
                              through the person's Claude Code (model {}), under their Claude account; \
                              offline or at the plan's limit, the Mac cleans up.",
@@ -1307,7 +1315,25 @@ impl<'a> Live<'a> {
                                 "" => "Sonnet".to_string(),
                                 m => m.to_string(),
                             }
-                        )
+                        ),
+                        CleanupRecipient::AutoPreferCopilot => format!(
+                            "CLI dictation cleanup is on with automatic provider selection: each dictation goes to \
+                             GitHub through the person's GitHub Copilot CLI if installed, or falls back to Anthropic \
+                             through Claude Code (model {}); offline or at the plan's limit, the Mac cleans up.",
+                            match self.text("dictation_cleanup_cli_model").as_str() {
+                                "" => "default".to_string(),
+                                m => m.to_string(),
+                            }
+                        ),
+                        CleanupRecipient::AutoPreferClaude => format!(
+                            "CLI dictation cleanup is on with automatic provider selection: each dictation goes to \
+                             Anthropic through the person's Claude Code if installed, or falls back to GitHub \
+                             through the GitHub Copilot CLI (model {}); offline or at the plan's limit, the Mac cleans up.",
+                            match self.text("dictation_cleanup_cli_model").as_str() {
+                                "" => "default".to_string(),
+                                m => m.to_string(),
+                            }
+                        ),
                     }
                 } else if self.on("dictation_cleanup_enabled") {
                     concat!("Dictations are cleaned up by the built-in model on ", this_computer!(), "; nothing leaves.").into()
@@ -1327,10 +1353,19 @@ impl<'a> Live<'a> {
                 d
             },
             goes_to: if cli_cleanup {
-                if cli_is_copilot {
-                    "GitHub, under the person's GitHub Copilot account".into()
-                } else {
-                    "Anthropic, under the person's Claude account".into()
+                match cli_recipient {
+                    CleanupRecipient::Copilot => {
+                        "GitHub, under the person's GitHub Copilot account".into()
+                    }
+                    CleanupRecipient::Claude => {
+                        "Anthropic, under the person's Claude account".into()
+                    }
+                    CleanupRecipient::AutoPreferCopilot => {
+                        "GitHub (Copilot CLI) if installed, otherwise Anthropic (Claude Code)".into()
+                    }
+                    CleanupRecipient::AutoPreferClaude => {
+                        "Anthropic (Claude Code) if installed, otherwise GitHub (Copilot CLI)".into()
+                    }
                 }
             } else if pp && !pp_local {
                 format!("the cleanup provider {pp_provider:?}")
@@ -1347,23 +1382,47 @@ impl<'a> Live<'a> {
                 name: "Writing mode (beta)",
                 on: cli_writing,
                 detail: if cli_writing {
-                    if cli_is_copilot {
-                        "With GitHub Copilot: the spoken instruction, the text of the window in front and \
-                         the meeting passages it found go to GitHub under the person's GitHub Copilot account."
-                            .into()
-                    } else {
-                        "With Claude Code: the spoken instruction, the text of the window in front and \
-                         the meeting passages it found go to Anthropic under the person's Claude account."
-                            .into()
+                    match cli_recipient {
+                        CleanupRecipient::Copilot => {
+                            "With GitHub Copilot: the spoken instruction, the text of the window in front and \
+                             the meeting passages it found go to GitHub under the person's GitHub Copilot account."
+                                .into()
+                        }
+                        CleanupRecipient::Claude => {
+                            "With Claude Code: the spoken instruction, the text of the window in front and \
+                             the meeting passages it found go to Anthropic under the person's Claude account."
+                                .into()
+                        }
+                        CleanupRecipient::AutoPreferCopilot => {
+                            "With automatic CLI selection (GitHub Copilot if installed, otherwise Claude Code): \
+                             the spoken instruction, the text of the window in front and the meeting passages it \
+                             found go to GitHub or Anthropic under the person's active account."
+                                .into()
+                        }
+                        CleanupRecipient::AutoPreferClaude => {
+                            "With automatic CLI selection (Claude Code if installed, otherwise GitHub Copilot): \
+                             the spoken instruction, the text of the window in front and the meeting passages it \
+                             found go to Anthropic or GitHub under the person's active account."
+                                .into()
+                        }
                     }
                 } else {
                     "With the built-in model; nothing leaves.".into()
                 },
                 goes_to: if cli_writing {
-                    if cli_is_copilot {
-                        "GitHub, under the person's GitHub Copilot account".into()
-                    } else {
-                        "Anthropic, under the person's Claude account".into()
+                    match cli_recipient {
+                        CleanupRecipient::Copilot => {
+                            "GitHub, under the person's GitHub Copilot account".into()
+                        }
+                        CleanupRecipient::Claude => {
+                            "Anthropic, under the person's Claude account".into()
+                        }
+                        CleanupRecipient::AutoPreferCopilot => {
+                            "GitHub (Copilot CLI) if installed, otherwise Anthropic (Claude Code)".into()
+                        }
+                        CleanupRecipient::AutoPreferClaude => {
+                            "Anthropic (Claude Code) if installed, otherwise GitHub (Copilot CLI)".into()
+                        }
                     }
                 } else {
                     "nowhere".into()

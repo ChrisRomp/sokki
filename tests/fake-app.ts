@@ -79,6 +79,8 @@ export type Scenario = {
   machine?: Record<string, unknown>;
   /** Overrides for the meeting settings, e.g. the language model. */
   meetingSettings?: Record<string, unknown>;
+  /** Overrides for top-level app settings (e.g. dictation_cleanup_cli). */
+  appSettings?: Record<string, unknown>;
   /** The coach's pages: invented ones ("full", the default), or none
    * written yet ("none"). */
   coach?: "full" | "none";
@@ -410,6 +412,7 @@ function fixtures(s: Scenario) {
       },
       videos: { enabled: true, display: null },
       custom_words: ["Sokki", "Parakeet", "Obsidian", "Tauri"],
+      ...s.appSettings,
     },
     meetings,
     // What Search finds (search_passages, search_thread): invented turns,
@@ -1727,7 +1730,7 @@ export async function open(page: Page, s: Scenario) {
               flags_codex:
                 "--sandbox workspace-write -c 'web_search=\"disabled\"'",
               flags_copilot:
-                "--allow-tool write --allow-tool 'shell(sokki search:*)' --allow-tool 'shell(sokki get:*)' --allow-tool 'shell(sokki meetings:*)' --allow-tool 'shell(sokki tasks:*)' --allow-tool 'shell(sokki decisions:*)' --allow-tool 'shell(sokki people:*)' --deny-tool url",
+                '--allow-tools Read,Edit,Write,Bash --workspace-only --deny-urls --allow-commands "sokki search,sokki get,sokki meetings,sokki tasks,sokki decisions,sokki people"',
               model_claude: "opus",
               model_codex: "",
               model_copilot: "",

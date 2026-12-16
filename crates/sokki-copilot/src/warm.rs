@@ -86,6 +86,11 @@ impl LiveClient {
             .unwrap_or_default()
     }
 
+    async fn has_exited(&self) -> bool {
+        let mut guard = self.guard.lock().await;
+        guard.as_mut().map(ChildGuard::has_exited).unwrap_or(true)
+    }
+
     async fn shutdown(&self) {
         let guard = self.guard.lock().await.take();
         if let Some(guard) = guard {
@@ -100,7 +105,7 @@ struct ActiveGuard {
 
 impl ActiveGuard {
     fn acquire_locked(live: &Arc<LiveClient>) -> Self {
-        live.active.fetch_add(1, Ordering::AcqRel);
+        live.active.fetch_add(1, Ordering::SeqCst);
         live.touch();
         Self {
             live: Arc::clone(live),
@@ -111,8 +116,8 @@ impl ActiveGuard {
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
         self.live.touch();
-        let prev = self.live.active.fetch_sub(1, Ordering::AcqRel);
-        if prev == 1 && self.live.retiring.load(Ordering::Acquire) {
+        let prev = self.live.active.fetch_sub(1, Ordering::SeqCst);
+        if prev == 1 && self.live.retiring.load(Ordering::SeqCst) {
             let live = Arc::clone(&self.live);
             if let Ok(rt) = crate::runtime() {
                 rt.spawn(async move {
@@ -247,10 +252,39 @@ impl Drop for WarmClient {
 }
 
 async fn retire_live(live: Arc<LiveClient>) {
-    live.retiring.store(true, Ordering::Release);
-    if live.active.load(Ordering::Acquire) == 0 {
+    live.retiring.store(true, Ordering::SeqCst);
+    if live.active.load(Ordering::SeqCst) == 0 {
         live.shutdown().await;
     }
+}
+
+/// Returns `true` when an SDK error string indicates the underlying stdio
+/// transport or child process died (as opposed to an application/model error
+/// from a healthy server).
+fn is_transport_broken_error(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    [
+        "broken pipe",
+        "connection closed",
+        "connection reset",
+        "transport closed",
+        "transport error",
+        "unexpected eof",
+        "eof",
+        "channel closed",
+        "client is not running",
+        "client not running",
+        "client stopped",
+        "client closed",
+        "stdin closed",
+        "stdout closed",
+        "process exited",
+        "closed unexpectedly",
+        "write failed",
+        "read failed",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 async fn spawn_live(
@@ -415,16 +449,18 @@ async fn ask_async(
             match tokio::time::timeout(session_budget, live.client.create_session(opts)).await {
                 Ok(Ok(s)) => s,
                 Ok(Err(e)) => {
+                    let raw = e.to_string();
                     let stderr = live.stderr_summary().await;
-                    let err = error::classify_error(&e.to_string(), &stderr);
+                    let exited = live.has_exited().await;
+                    let err = error::classify_error(&raw, &stderr);
+                    let dead_transport = exited || is_transport_broken_error(&raw);
                     drop(active);
-                    if was_warm && !retried_after_dead && err.failure == FailureKind::Failed {
+                    if dead_transport && err.failure == FailureKind::Failed {
                         evict_if_same(&inner, &live).await;
-                        retried_after_dead = true;
-                        continue;
-                    }
-                    if err.failure == FailureKind::Failed {
-                        evict_if_same(&inner, &live).await;
+                        if was_warm && !retried_after_dead {
+                            retried_after_dead = true;
+                            continue;
+                        }
                     }
                     return Err(err);
                 }
@@ -458,10 +494,13 @@ async fn ask_async(
                 ));
             }
             Ok(Err(e)) => {
+                let raw = e.to_string();
                 let stderr = live.stderr_summary().await;
-                let err = error::classify_error(&e.to_string(), &stderr);
+                let exited = live.has_exited().await;
+                let err = error::classify_error(&raw, &stderr);
+                let dead_transport = exited || is_transport_broken_error(&raw);
                 drop(active);
-                if err.failure == FailureKind::Failed {
+                if dead_transport && err.failure == FailureKind::Failed {
                     evict_if_same(&inner, &live).await;
                 }
                 return Err(err);
@@ -746,6 +785,324 @@ while True:
             .map(String::from)
             .collect();
         assert_eq!(spawns.len(), 2, "expected respawn after crash: {spawns:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    fn assert_pid_dead_sync(pid: u32, label: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
+            if !alive {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("{label} pid {pid} is still alive after timeout");
+    }
+
+    #[cfg(unix)]
+    fn assert_path_removed_sync(path: &Path, label: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if !path.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("{label} path {} still exists after timeout", path.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn healthy_server_application_error_does_not_restart_warm_process() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("sokki-copilot-warm-apperr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawn_log = dir.join("spawns.log");
+        let bin = dir.join("mock-copilot-apperr");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys
+
+with open({spawn_log:?}, "a", encoding="utf-8") as f:
+    f.write(f"{{os.getpid()}}\n")
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        if params.get("model") == "bad-model":
+            send({{"jsonrpc": "2.0", "id": mid, "error": {{"code": -32602, "message": "unknown model: bad-model"}}}})
+        else:
+            sid = params.get("sessionId") or "s-ok"
+            send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        prompt = params.get("prompt", "")
+        if prompt == "fail-turn":
+            send({{"jsonrpc": "2.0", "id": mid, "error": {{"code": -32000, "message": "content policy rejected"}}}})
+        else:
+            send({{"jsonrpc": "2.0", "id": mid, "result": {{"aborted": False, "messageId": "m-1", "response": {{"id": "e1", "timestamp": "2026-12-16T00:00:00Z", "type": "assistant.message", "data": {{"messageId": "m-1", "content": f"pid={{os.getpid()}}:{{prompt}}", "model": "gpt-5.4"}}}}}}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            spawn_log = spawn_log.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+        let a1 = warm
+            .ask("sys", "first", Duration::from_secs(10))
+            .expect("first ok");
+
+        let err = warm
+            .ask("sys", "fail-turn", Duration::from_secs(10))
+            .expect_err("application error should propagate");
+        assert_eq!(err.failure, FailureKind::Failed);
+
+        let a2 = warm
+            .ask("sys", "second", Duration::from_secs(10))
+            .expect("second ok on same warm process");
+        assert_eq!(
+            a1.text.split(':').next(),
+            a2.text.split(':').next(),
+            "healthy warm process should not have restarted: a1={a1:?} a2={a2:?}"
+        );
+
+        warm.close();
+        let spawns: Vec<String> = std::fs::read_to_string(&spawn_log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(spawns.len(), 1, "expected exactly 1 spawn, got {spawns:?}");
+
+        // Also verify create_session application error on a warm server does not trigger a restart.
+        let warm_bad = WarmClient::new(&bin, "bad-model", None, Duration::from_secs(30));
+        let err = warm_bad
+            .ask("sys", "ignored", Duration::from_secs(10))
+            .expect_err("bad model error");
+        assert_eq!(err.failure, FailureKind::Failed);
+        warm_bad.close();
+
+        let spawns: Vec<String> = std::fs::read_to_string(&spawn_log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            spawns.len(),
+            2,
+            "bad-model create_session error must not respawn: {spawns:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn close_during_active_request_terminates_process_and_removes_scratch_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-warm-close-active-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let gate_file = dir.join("release.gate");
+        let bin = dir.join("mock-copilot-gated");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        with open({meta_file:?}, "w", encoding="utf-8") as f:
+            json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+        while not os.path.exists({gate_file:?}):
+            time.sleep(0.02)
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"aborted": False, "messageId": "m-1", "response": {{"id": "e1", "timestamp": "2026-12-16T00:00:00Z", "type": "assistant.message", "data": {{"messageId": "m-1", "content": "done-after-close", "model": "gpt-5.4"}}}}}}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+            gate_file = gate_file.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = Arc::new(WarmClient::new(&bin, "", None, Duration::from_secs(30)));
+        let warm_bg = Arc::clone(&warm);
+        let handle =
+            std::thread::spawn(move || warm_bg.ask("sys", "hold", Duration::from_secs(10)));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !meta_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let pid = meta["pid"].as_u64().unwrap() as u32;
+        let cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+
+        // Close while the request is actively in flight.
+        warm.close();
+        // Release the in-flight request.
+        std::fs::write(&gate_file, "go").unwrap();
+
+        let ans = handle.join().unwrap().expect("in-flight ask should finish");
+        assert_eq!(ans.text, "done-after-close");
+
+        assert_pid_dead_sync(pid, "retired warm child");
+        assert_path_removed_sync(&cwd, "retired warm scratch dir");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_during_startup_terminates_process_and_removes_scratch_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-copilot-warm-drop-startup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let gate_file = dir.join("release.gate");
+        let bin = dir.join("mock-copilot-slow-start");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+with open({meta_file:?}, "w", encoding="utf-8") as f:
+    json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while not os.path.exists({gate_file:?}):
+    time.sleep(0.02)
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+            gate_file = gate_file.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+        warm.prime();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !meta_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let pid = meta["pid"].as_u64().unwrap() as u32;
+        let cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+
+        // Drop WarmClient while prime() is still waiting on handshake.
+        drop(warm);
+        std::fs::write(&gate_file, "go").unwrap();
+
+        assert_pid_dead_sync(pid, "dropped-during-startup child");
+        assert_path_removed_sync(&cwd, "dropped-during-startup scratch dir");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

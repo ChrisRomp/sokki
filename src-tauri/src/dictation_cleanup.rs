@@ -660,6 +660,15 @@ pub fn stop_model() {
     ENGINE.stop();
 }
 
+/// Synchronously tears down active dictation cleanup sessions and any warm
+/// GitHub Copilot server before the app exits (`quit::finish` skips
+/// destructors via `libc::_exit`).
+pub fn shutdown_on_exit() {
+    let _ = current().take();
+    ENGINE.stop();
+    ENGINE.stop_copilot_sync();
+}
+
 /// What Settings shows about the cleanup model.
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct CleanupModel {
@@ -852,5 +861,110 @@ mod tests {
             "/opt/homebrew/bin/claude"
         );
         assert_eq!(cli_path_hint(&s, CliKind::Copilot), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_mode_copilot_reuses_warm_server_and_surfaces_auth_and_limit_errors() {
+        use super::{ask_cli_for_writing, shutdown_on_exit, warm_cli_for_writing, writing_cli};
+        use crate::settings::AppSettings;
+        use meeting_core::cli_llm::{clear_limit, CliError, CliFailure, CliKind};
+        use sokki_engine::cleanup::CliCleanup;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-tauri-writing-copilot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/fake-llm-cli");
+        let bin = dir.join("copilot");
+        std::fs::copy(&fake_src, &bin).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mode_file = dir.join("fake-cli-mode");
+        let log_file = dir.join("calls.log");
+        std::fs::write(&mode_file, "ok").unwrap();
+        clear_limit(&bin);
+
+        // 1. writing_cli() resolves Copilot with configured binary/model when enabled,
+        //    and returns None when writing_beta_claude is disabled.
+        let mut s = AppSettings::default();
+        s.writing_beta_claude = false;
+        s.dictation_cleanup_cli_provider = "copilot_cli".into();
+        s.dictation_cleanup_cli_model = "gpt-5.4".into();
+        s.meetings.llm_provider = "copilot_cli".into();
+        s.meetings.cli_path = bin.to_string_lossy().into_owned();
+        assert!(writing_cli(&s).is_none());
+
+        s.writing_beta_claude = true;
+        let resolved = writing_cli(&s).expect("writing_cli should resolve Copilot");
+        assert_eq!(resolved.kind, CliKind::Copilot);
+        assert_eq!(resolved.binary, bin);
+        assert_eq!(resolved.model, "gpt-5.4");
+
+        // 2. Warm server is shared across multiple Writing Mode turns with zero context bleed.
+        let sys = "You write a message for the person at this computer.";
+        warm_cli_for_writing(&resolved);
+        let r1 = ask_cli_for_writing(
+            &resolved,
+            sys,
+            "first draft instruction",
+            Duration::from_secs(15),
+        )
+        .expect("first writing turn");
+        assert_eq!(r1, "[draft] first draft instruction");
+        let r2 = ask_cli_for_writing(
+            &resolved,
+            sys,
+            "second unrelated reply",
+            Duration::from_secs(15),
+        )
+        .expect("second writing turn");
+        assert_eq!(r2, "[draft] second unrelated reply");
+        assert!(
+            !r2.contains("first draft"),
+            "second turn must not bleed context from first: {r2}"
+        );
+        shutdown_on_exit();
+
+        let log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        let spawns = log.lines().filter(|l| l.contains("--server")).count();
+        assert_eq!(
+            spawns, 1,
+            "expected exactly 1 warm Copilot spawn across writing turns, log:\n{log}"
+        );
+
+        // 3. LoggedOut surfaces as CliFailure::LoggedOut.
+        std::fs::write(&mode_file, "logged_out").unwrap();
+        let cli_out = CliCleanup {
+            kind: CliKind::Copilot,
+            binary: bin.clone(),
+            model: "gpt-5.4".into(),
+        };
+        let err = ask_cli_for_writing(&cli_out, sys, "hello", Duration::from_secs(15))
+            .expect_err("logged_out must fail");
+        let cli_err = err
+            .downcast_ref::<CliError>()
+            .expect("expected CliError for logged_out");
+        assert_eq!(cli_err.kind, CliKind::Copilot);
+        assert_eq!(cli_err.failure, CliFailure::LoggedOut);
+        shutdown_on_exit();
+
+        // 4. Limit surfaces as CliFailure::Limit.
+        std::fs::write(&mode_file, "limit").unwrap();
+        let err = ask_cli_for_writing(&cli_out, sys, "hello", Duration::from_secs(15))
+            .expect_err("limit must fail");
+        let cli_err = err
+            .downcast_ref::<CliError>()
+            .expect("expected CliError for limit");
+        assert_eq!(cli_err.kind, CliKind::Copilot);
+        assert_eq!(cli_err.failure, CliFailure::Limit);
+
+        shutdown_on_exit();
+        clear_limit(&bin);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

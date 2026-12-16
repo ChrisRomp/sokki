@@ -17,6 +17,7 @@
 //!   [`PermissionResult::user_not_available`] so enterprise managed policy is
 //!   never bypassed headlessly.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -112,8 +113,16 @@ impl AgentPolicy {
         path_first: Option<&Path>,
         tokens: Option<&[String]>,
     ) -> Result<Self, CopilotError> {
-        let canonical_ws = canonicalize_best_effort(workspace_dir);
-        let canonical_path_first = path_first.map(canonicalize_best_effort);
+        let canonical_ws = std::fs::canonicalize(workspace_dir).map_err(|e| {
+            CopilotError::new(
+                FailureKind::Failed,
+                format!(
+                    "failed to canonicalize Copilot agent workspace {}: {e}",
+                    workspace_dir.display()
+                ),
+            )
+        })?;
+        let canonical_path_first = path_first.and_then(|p| std::fs::canonicalize(p).ok());
 
         let mut policy = Self {
             workspace_dir: canonical_ws,
@@ -461,38 +470,10 @@ impl AgentPolicy {
     }
 
     fn path_inside_workspace(&self, raw: &str) -> bool {
-        let p = Path::new(raw);
-        let candidate = if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            self.workspace_dir.join(p)
-        };
-        let normalized = normalize_lexical(&candidate);
-
-        // If the exact target exists as a symlink, resolve its target and
-        // ensure it does not escape the workspace.
-        let resolved = canonicalize_best_effort(&normalized);
-        if !resolved.starts_with(&self.workspace_dir) {
+        let Some(resolved) = resolve_path_strict(&self.workspace_dir, Path::new(raw)) else {
             return false;
-        }
-        // Also ensure no existing parent component is a symlink escaping the
-        // workspace.
-        let mut cur = normalized.as_path();
-        while !cur.exists() {
-            let Some(parent) = cur.parent() else {
-                break;
-            };
-            cur = parent;
-        }
-        if cur.exists() {
-            let Ok(canon) = std::fs::canonicalize(cur) else {
-                return false;
-            };
-            if !canon.starts_with(&self.workspace_dir) {
-                return false;
-            }
-        }
-        true
+        };
+        resolved.starts_with(&self.workspace_dir)
     }
 
     fn shell_path_allowed(&self, raw: &str) -> bool {
@@ -502,17 +483,52 @@ impl AgentPolicy {
         // Allow referencing an allowed command binary inside `path_first`
         // (e.g. `/Applications/Sokki.app/.../sokki`).
         if let Some(dir) = &self.path_first {
-            let canon = canonicalize_best_effort(Path::new(raw));
-            if canon.parent() == Some(dir.as_path()) {
-                if let Some(name) = canon.file_name().and_then(|n| n.to_str()) {
-                    return self
-                        .allowed_commands
-                        .iter()
-                        .any(|prefix| prefix.first().is_some_and(|bin| bin_matches(name, bin)));
+            let p = Path::new(raw);
+            if p.is_absolute() {
+                if let Some(canon) = resolve_path_strict(&self.workspace_dir, p) {
+                    if canon.parent() == Some(dir.as_path()) {
+                        if let Some(name) = canon.file_name().and_then(|n| n.to_str()) {
+                            return self.allowed_commands.iter().any(|prefix| {
+                                prefix.first().is_some_and(|bin| bin_matches(name, bin))
+                            });
+                        }
+                    }
                 }
             }
         }
         false
+    }
+
+    fn shell_arg_allowed_in_workspace(&self, arg: &str) -> bool {
+        // Check both the full argument and, for `--flag=value` options, the
+        // value side whenever it looks like a filesystem path or matches an
+        // existing symlink inside the workspace.
+        let candidates: Vec<&str> = match arg.split_once('=') {
+            Some((lhs, rhs)) if lhs.starts_with('-') && !rhs.is_empty() => vec![rhs],
+            _ => vec![arg],
+        };
+        for cand in candidates {
+            let looks_like_path = cand.starts_with('/')
+                || cand.starts_with('\\')
+                || cand.starts_with('~')
+                || cand == ".."
+                || cand.starts_with("../")
+                || cand.starts_with("..\\")
+                || cand.starts_with("./")
+                || cand.starts_with(".\\")
+                || cand.contains('/')
+                || cand.contains('\\')
+                || (cand.len() >= 2
+                    && cand.as_bytes()[0].is_ascii_alphabetic()
+                    && cand.as_bytes()[1] == b':');
+            let is_ws_symlink = std::fs::symlink_metadata(self.workspace_dir.join(cand))
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if (looks_like_path || is_ws_symlink) && !self.shell_path_allowed(cand) {
+                return false;
+            }
+        }
+        true
     }
 
     fn shell_command_allowed(&self, cmd_text: &str) -> bool {
@@ -528,7 +544,17 @@ impl AgentPolicy {
         if argv.is_empty() {
             return false;
         }
-        self.argv_matches_allowlist(&argv)
+        if !self.argv_matches_allowlist(&argv) {
+            return false;
+        }
+        if self.workspace_only {
+            for arg in &argv[1..] {
+                if !self.shell_arg_allowed_in_workspace(arg) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn command_identifier_allowed(&self, ident: &str) -> bool {
@@ -573,10 +599,11 @@ impl AgentPolicy {
         if let Some(dir) = &self.path_first {
             let p = Path::new(invoked);
             if p.is_absolute() {
-                let canon = canonicalize_best_effort(p);
-                if canon.parent() == Some(dir.as_path()) {
-                    if let Some(name) = canon.file_name().and_then(|n| n.to_str()) {
-                        return bin_matches(name, allowed_bin);
+                if let Some(canon) = resolve_path_strict(&self.workspace_dir, p) {
+                    if canon.parent() == Some(dir.as_path()) {
+                        if let Some(name) = canon.file_name().and_then(|n| n.to_str()) {
+                            return bin_matches(name, allowed_bin);
+                        }
                     }
                 }
             }
@@ -875,13 +902,14 @@ pub fn split_flags(line: &str) -> Result<Vec<String>, CopilotError> {
     Ok(out)
 }
 
-/// Reject shell metacharacters that could chain commands, invoke subshells,
-/// perform command substitution, or redirect I/O.
+/// Reject shell metacharacters and expansions whose runtime arguments could
+/// diverge from literal `split_flags` tokenization (command chaining, subshells,
+/// parameter/variable expansion, command substitution, globbing, brace/tilde
+/// expansion, history expansion, comments, backslash escapes, or control chars).
 fn has_forbidden_shell_syntax(cmd: &str) -> bool {
     let mut quote: Option<char> = None;
-    let mut chars = cmd.chars().peekable();
-    while let Some(c) = chars.next() {
-        if matches!(c, '\n' | '\r' | '\0') {
+    for c in cmd.chars() {
+        if c.is_control() && !matches!(c, ' ' | '\t') {
             return true;
         }
         match quote {
@@ -892,20 +920,18 @@ fn has_forbidden_shell_syntax(cmd: &str) -> bool {
             }
             Some('"') => match c {
                 '"' => quote = None,
-                '\\' => {
-                    let _ = chars.next();
-                }
-                '`' => return true,
-                '$' if matches!(chars.peek(), Some('(' | '{')) => return true,
+                // Disallow all expansions/escapes inside double quotes so
+                // quoted arguments remain strictly literal across POSIX shells
+                // and PowerShell/cmd.
+                '$' | '`' | '\\' | '!' | '%' => return true,
                 _ => {}
             },
             None => match c {
                 '\'' | '"' => quote = Some(c),
-                '\\' => {
-                    let _ = chars.next();
-                }
-                ';' | '|' | '&' | '`' | '>' | '<' | '(' | ')' => return true,
-                '$' if matches!(chars.peek(), Some('(' | '{')) => return true,
+                ';' | '|' | '&' | '`' | '>' | '<' | '(' | ')' | '{' | '}' | '$' | '*' | '?'
+                | '[' | ']' | '~' | '!' | '#' | '%' | '^' | '@' => return true,
+                #[cfg(not(windows))]
+                '\\' => return true,
                 _ => {}
             },
             Some(_) => unreachable!(),
@@ -914,41 +940,106 @@ fn has_forbidden_shell_syntax(cmd: &str) -> bool {
     quote.is_some()
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
+const MAX_SYMLINK_DEPTH: usize = 40;
+
+#[derive(Clone)]
+enum PendingComp {
+    Prefix(OsString),
+    RootDir,
+    ParentDir,
+    Normal(OsString),
 }
 
-fn canonicalize_best_effort(path: &Path) -> PathBuf {
-    if let Ok(c) = std::fs::canonicalize(path) {
-        return c;
-    }
-    let norm = normalize_lexical(path);
-    let mut tail = Vec::new();
-    let mut cur = norm.as_path();
-    while !cur.exists() {
-        if let Some(name) = cur.file_name() {
-            tail.push(name.to_os_string());
+fn push_path_front(queue: &mut VecDeque<PendingComp>, path: &Path) {
+    let mut comps = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::Prefix(p) => comps.push(PendingComp::Prefix(p.as_os_str().to_os_string())),
+            Component::RootDir => comps.push(PendingComp::RootDir),
+            Component::CurDir => {}
+            Component::ParentDir => comps.push(PendingComp::ParentDir),
+            Component::Normal(s) => comps.push(PendingComp::Normal(s.to_os_string())),
         }
-        let Some(parent) = cur.parent() else {
-            return norm;
-        };
-        cur = parent;
     }
-    let mut base = std::fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
-    for part in tail.into_iter().rev() {
-        base.push(part);
+    for c in comps.into_iter().rev() {
+        queue.push_front(c);
     }
-    base
+}
+
+/// Resolve `raw` (anchored at canonical `base` if relative) component-by-component
+/// in filesystem order, expanding symlinks (including dangling symlinks) before
+/// applying subsequent `..` components, and failing closed on symlink loops,
+/// `..` after a missing or non-directory component, or unexpected I/O errors.
+fn resolve_path_strict(base: &Path, raw: &Path) -> Option<PathBuf> {
+    if raw.as_os_str().is_empty() {
+        return None;
+    }
+    let mut queue = VecDeque::new();
+    let mut cur = if raw.is_absolute() {
+        PathBuf::new()
+    } else {
+        base.to_path_buf()
+    };
+    push_path_front(&mut queue, raw);
+
+    let mut in_missing_tail = false;
+    let mut symlink_hops = 0usize;
+
+    while let Some(comp) = queue.pop_front() {
+        match comp {
+            PendingComp::Prefix(p) => {
+                cur.push(p);
+            }
+            PendingComp::RootDir => {
+                cur.push(Component::RootDir.as_os_str());
+            }
+            PendingComp::ParentDir => {
+                if in_missing_tail {
+                    return None;
+                }
+                if !std::fs::metadata(&cur).map(|m| m.is_dir()).unwrap_or(false) {
+                    return None;
+                }
+                cur.pop();
+            }
+            PendingComp::Normal(seg) => {
+                if in_missing_tail {
+                    cur.push(seg);
+                    continue;
+                }
+                let next = cur.join(&seg);
+                match std::fs::symlink_metadata(&next) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        symlink_hops += 1;
+                        if symlink_hops > MAX_SYMLINK_DEPTH {
+                            return None;
+                        }
+                        let target = std::fs::read_link(&next).ok()?;
+                        if target.is_absolute() {
+                            cur = PathBuf::new();
+                        }
+                        push_path_front(&mut queue, &target);
+                    }
+                    Ok(_) => {
+                        cur = std::fs::canonicalize(&next).ok()?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        in_missing_tail = true;
+                        cur = next;
+                    }
+                    Err(_) => {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    if cur.as_os_str().is_empty() {
+        None
+    } else {
+        Some(cur)
+    }
 }
 
 #[cfg(test)]
@@ -1400,6 +1491,306 @@ while True:
             serde_json::from_str(&std::fs::read_to_string(&decision_log).unwrap()).unwrap();
         assert_eq!(logged["perm-ok"]["kind"], "approve-once");
         assert_eq!(logged["perm-deny"]["kind"], "reject");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_containment_blocks_symlink_dotdot_dangling_and_missing_parent_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "sokki-copilot-agent-path-strict-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let outside = root.join("outside");
+        let outside_sub = outside.join("sub");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside_sub).unwrap();
+        std::fs::write(outside.join("secret.txt"), "top-secret").unwrap();
+
+        // 1. Symlink inside workspace pointing to outside/sub, followed by `../secret.txt`.
+        let link_to_sub = ws.join("link");
+        symlink(&outside_sub, &link_to_sub).unwrap();
+
+        // 2. Dangling absolute symlink pointing to an outside file that doesn't exist yet.
+        let dangling_abs = ws.join("dangling_abs");
+        symlink(outside.join("new_abs.txt"), &dangling_abs).unwrap();
+
+        // 3. Dangling relative symlink pointing outside workspace.
+        let dangling_rel = ws.join("dangling_rel");
+        symlink("../outside/new_rel.txt", &dangling_rel).unwrap();
+
+        // 4. Dangling symlink loop.
+        let loop_a = ws.join("loop_a");
+        let loop_b = ws.join("loop_b");
+        symlink(&loop_b, &loop_a).unwrap();
+        symlink(&loop_a, &loop_b).unwrap();
+
+        let policy = AgentPolicy::from_flags(&ws, &["sokki search"], None, None).unwrap();
+
+        // Lexical stripping of `link/..` would wrongly leave `ws/secret.txt`!
+        let symlink_dotdot = ws.join("link").join("..").join("secret.txt");
+        assert!(is_rejected(&policy.evaluate(&make_req(
+            PermissionRequestKind::Read,
+            json!({"path": symlink_dotdot.to_string_lossy()}),
+        ))));
+        assert!(is_rejected(&policy.evaluate(&make_req(
+            PermissionRequestKind::Write,
+            json!({"fileName": "link/../pwn.txt"}),
+        ))));
+
+        // Dangling symlinks must be denied for both Read and Write!
+        for path in [
+            dangling_abs.to_string_lossy().into_owned(),
+            dangling_rel.to_string_lossy().into_owned(),
+            "dangling_abs".to_string(),
+            "dangling_rel".to_string(),
+        ] {
+            assert!(
+                is_rejected(&policy.evaluate(&make_req(
+                    PermissionRequestKind::Write,
+                    json!({"fileName": path}),
+                ))),
+                "dangling symlink write must be rejected: {path}"
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&make_req(
+                    PermissionRequestKind::Read,
+                    json!({"path": path}),
+                ))),
+                "dangling symlink read must be rejected: {path}"
+            );
+        }
+
+        // `..` after a nonexistent segment must fail closed.
+        assert!(is_rejected(&policy.evaluate(&make_req(
+            PermissionRequestKind::Write,
+            json!({"fileName": "nonexistent/../inside.txt"}),
+        ))));
+
+        // Symlink loop must fail closed without hanging.
+        assert!(is_rejected(&policy.evaluate(&make_req(
+            PermissionRequestKind::Read,
+            json!({"path": loop_a.to_string_lossy()}),
+        ))));
+
+        // Legitimate new nested paths inside workspace remain approved.
+        assert!(is_approved(&policy.evaluate(&make_req(
+            PermissionRequestKind::Write,
+            json!({"fileName": ws.join("reports/2026/summary.md").to_string_lossy()}),
+        ))));
+        assert!(is_approved(&policy.evaluate(&make_req(
+            PermissionRequestKind::Write,
+            json!({"fileName": "nested/draft.md"}),
+        ))));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_syntax_rejects_expansions_globs_escapes_and_out_of_workspace_args() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "sokki-copilot-agent-shell-strict-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("script.sh"), "#!/bin/sh\n").unwrap();
+        symlink(outside.join("script.sh"), ws.join("escape_link")).unwrap();
+
+        let policy = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search", "sokki meetings", "chmod +x"],
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Expansions, globs, tilde, braces, comments, escapes, history, Windows %VAR%, and outside paths.
+        let blocked = [
+            "sokki search $HOME",
+            r#"sokki search "$HOME""#,
+            r#"sokki search "a\"b""#,
+            "sokki search ~/secret",
+            "sokki search *",
+            "sokki search a?b",
+            "sokki search [a-z]",
+            "sokki search {a,b}",
+            "sokki search foo # comment",
+            "sokki search !1",
+            r"s\okki search ok",
+            "sokki search %USERPROFILE%",
+            "chmod +x ../outside/script.sh",
+            "chmod +x /etc/passwd",
+            "chmod +x escape_link",
+            "sokki meetings --output=/etc/passwd",
+        ];
+        for cmd in blocked {
+            assert!(
+                is_rejected(&policy.evaluate(&make_req(
+                    PermissionRequestKind::Shell,
+                    json!({"fullCommandText": cmd}),
+                ))),
+                "expected shell command to be rejected: {cmd}"
+            );
+        }
+
+        // Valid literal queries, single-quoted `$`, `--flag=value`, and in-workspace paths remain approved.
+        let allowed = [
+            r#"sokki search "budget Q4""#,
+            "sokki search 'budget $100'",
+            "sokki meetings --limit=10",
+            r#"sokki search "Q3/Q4""#,
+            "chmod +x run.sh",
+        ];
+        for cmd in allowed {
+            assert!(
+                is_approved(&policy.evaluate(&make_req(
+                    PermissionRequestKind::Shell,
+                    json!({"fullCommandText": cmd}),
+                ))),
+                "expected shell command to be approved: {cmd}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn policy_flag_overrides_work_individually_and_in_combination() {
+        let root = std::env::temp_dir().join(format!(
+            "sokki-copilot-agent-overrides-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let read_ws = make_req(
+            PermissionRequestKind::Read,
+            json!({"path": ws.join("a.txt").to_string_lossy()}),
+        );
+        let read_out = make_req(
+            PermissionRequestKind::Read,
+            json!({"path": outside.join("b.txt").to_string_lossy()}),
+        );
+        let write_ws = make_req(
+            PermissionRequestKind::Write,
+            json!({"fileName": ws.join("a.txt").to_string_lossy()}),
+        );
+        let shell_search = make_req(
+            PermissionRequestKind::Shell,
+            json!({"fullCommandText": "sokki search foo"}),
+        );
+        let shell_git = make_req(
+            PermissionRequestKind::Shell,
+            json!({"fullCommandText": "git status"}),
+        );
+        let url_req = make_req(
+            PermissionRequestKind::Url,
+            json!({"url": "https://example.com"}),
+        );
+
+        // --allow-tools Read only
+        let read_only =
+            AgentPolicy::from_flags(&ws, &["sokki search"], None, Some("--allow-tools Read"))
+                .unwrap();
+        assert!(is_approved(&read_only.evaluate(&read_ws)));
+        assert!(is_rejected(&read_only.evaluate(&write_ws)));
+        assert!(is_rejected(&read_only.evaluate(&shell_search)));
+
+        // --allow-tools Read,Edit (write allowed, shell denied)
+        let read_edit = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search"],
+            None,
+            Some("--allow-tools Read,Edit"),
+        )
+        .unwrap();
+        assert!(is_approved(&read_edit.evaluate(&read_ws)));
+        assert!(is_approved(&read_edit.evaluate(&write_ws)));
+        assert!(is_rejected(&read_edit.evaluate(&shell_search)));
+
+        // --allow-tools Bash only
+        let bash_only =
+            AgentPolicy::from_flags(&ws, &["sokki search"], None, Some("--allow-tools Bash"))
+                .unwrap();
+        assert!(is_rejected(&bash_only.evaluate(&read_ws)));
+        assert!(is_rejected(&bash_only.evaluate(&write_ws)));
+        assert!(is_approved(&bash_only.evaluate(&shell_search)));
+
+        // --allow-all-paths vs --allow-all-paths --workspace-only (last flag wins)
+        let all_paths =
+            AgentPolicy::from_flags(&ws, &["sokki search"], None, Some("--allow-all-paths"))
+                .unwrap();
+        assert!(is_approved(&all_paths.evaluate(&read_out)));
+        let back_to_ws = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search"],
+            None,
+            Some("--allow-all-paths --workspace-only"),
+        )
+        .unwrap();
+        assert!(is_rejected(&back_to_ws.evaluate(&read_out)));
+
+        // --allow-urls vs --allow-urls --deny-urls (last flag wins)
+        let allow_urls =
+            AgentPolicy::from_flags(&ws, &["sokki search"], None, Some("--allow-urls")).unwrap();
+        assert!(is_approved(&allow_urls.evaluate(&url_req)));
+        let back_to_deny_urls = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search"],
+            None,
+            Some("--allow-urls --deny-urls"),
+        )
+        .unwrap();
+        assert!(is_rejected(&back_to_deny_urls.evaluate(&url_req)));
+
+        // --allow-commands replaces defaults; --allow-cmd appends
+        let replaced = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search"],
+            None,
+            Some("--allow-commands \"git status\""),
+        )
+        .unwrap();
+        assert!(is_rejected(&replaced.evaluate(&shell_search)));
+        assert!(is_approved(&replaced.evaluate(&shell_git)));
+
+        let appended = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search"],
+            None,
+            Some("--allow-cmd \"git status\""),
+        )
+        .unwrap();
+        assert!(is_approved(&appended.evaluate(&shell_search)));
+        assert!(is_approved(&appended.evaluate(&shell_git)));
+
+        // --allow-all approves outside paths, arbitrary shell, URLs, but still
+        // yields UserNotAvailable on managed_approval_required.
+        let allow_all = AgentPolicy::from_flags(&ws, &[], None, Some("--allow-all")).unwrap();
+        assert!(is_approved(&allow_all.evaluate(&read_out)));
+        assert!(is_approved(&allow_all.evaluate(&shell_git)));
+        assert!(is_approved(&allow_all.evaluate(&url_req)));
+        let mut managed = make_req(
+            PermissionRequestKind::Shell,
+            json!({"fullCommandText": "git status"}),
+        );
+        managed.managed_approval_required = Some(true);
+        assert!(is_user_not_available(&allow_all.evaluate(&managed)));
 
         let _ = std::fs::remove_dir_all(&root);
     }

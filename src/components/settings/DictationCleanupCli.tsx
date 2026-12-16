@@ -33,22 +33,25 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
       (c): c is NonNullable<typeof c> => Boolean(c),
     );
     // Signed out: offered again once signed in (Modelle › Sprachmodell
-    // shows the sign-in). Kept while on, so it can be turned off.
-    const choices = signedIn.length > 0 ? signedIn : enabled ? installed : [];
+    // shows the sign-in). Kept while on, so it can be turned off or switched
+    // explicitly without silently flipping to another installed provider.
+    const choices = enabled ? installed : signedIn;
     if (!cleanup || choices.length === 0) {
       return null;
     }
     const rawProvider = getSetting("dictation_cleanup_cli_provider") ?? "";
     const meetingsProvider = getSetting("meetings")?.llm_provider ?? "";
+    const preferredOrder =
+      meetingsProvider === "copilot_cli"
+        ? (["copilot_cli", "claude_cli"] as const)
+        : (["claude_cli", "copilot_cli"] as const);
     const activeProvider =
       rawProvider === "claude_cli" || rawProvider === "copilot_cli"
         ? choices.some((c) => c.provider === rawProvider)
           ? rawProvider
           : choices[0].provider
-        : meetingsProvider === "copilot_cli" &&
-            choices.some((c) => c.provider === "copilot_cli")
-          ? "copilot_cli"
-          : choices[0].provider;
+        : (preferredOrder.find((p) => choices.some((c) => c.provider === p)) ??
+          choices[0].provider);
     const isCopilot = activeProvider === "copilot_cli";
     const label = t(
       isCopilot
@@ -93,7 +96,15 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
           )}
           <Switch
             checked={enabled}
-            onChange={(next) => updateSetting("dictation_cleanup_cli", next)}
+            onChange={async (next) => {
+              if (next && rawProvider !== activeProvider) {
+                await updateSetting(
+                  "dictation_cleanup_cli_provider",
+                  activeProvider,
+                );
+              }
+              await updateSetting("dictation_cleanup_cli", next);
+            }}
             disabled={isUpdating("dictation_cleanup_cli")}
             ariaLabel={label}
           />

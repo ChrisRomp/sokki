@@ -182,13 +182,52 @@ while True:
                 "error": {"code": -32000, "message": "429 rate limit exceeded"},
             })
             continue
-        if "You clean up a dictated transcript" in sess.get("system", ""):
+        sys_prompt = sess.get("system", "")
+        schema = (
+            params.get("responseSchema")
+            or params.get("responseFormat")
+            or sess.get("schema")
+        )
+        schema_props = {}
+        if isinstance(schema, dict):
+            schema_props = (
+                schema.get("properties")
+                or (schema.get("schema") or {}).get("properties")
+                or {}
+            )
+        if "You clean up a dictated transcript" in sys_prompt:
             text = prompt_text.split("of the transcript:", 1)[-1].strip()
             reply = "[cleaned] " + " ".join(
                 w for w in text.split() if w.strip(",.") != "äh"
             )
-        elif sess.get("schema") is not None:
-            reply = json.dumps({"done": [], "waiting": [], "skipped": []})
+        elif "You write a message for the person at this computer" in sys_prompt:
+            lines = [ln.strip() for ln in prompt_text.splitlines() if ln.strip()]
+            reply = "[draft] " + (lines[-1] if lines else prompt_text.strip())
+        elif schema is not None:
+            if "items" in schema_props:
+                reply = json.dumps({"items": []})
+            elif "reply" in schema_props and "workflow" in schema_props:
+                reply = json.dumps(
+                    {"reply": "Fake Copilot workflow reply", "workflow": None}
+                )
+            elif "title" in schema_props and "action_items" in schema_props:
+                reply = json.dumps(
+                    {
+                        "title": "Fake meeting about the test",
+                        "tldr": "The team tested the fake CLI and keeps it.",
+                        "summary": [
+                            {"text": "The team tested the fake CLI.", "cites": [1]}
+                        ],
+                        "decisions": [
+                            {"text": "Keep the fake CLI for tests.", "cites": [1]}
+                        ],
+                        "action_items": [
+                            {"owner": None, "text": "Write more tests.", "cites": [1]}
+                        ],
+                    }
+                )
+            else:
+                reply = json.dumps({"done": [], "waiting": [], "skipped": []})
         else:
             reply = "Fake meeting about the test"
         result = {

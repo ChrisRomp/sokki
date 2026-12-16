@@ -2342,6 +2342,19 @@ fn apply_settings_migrations(
         updated = true;
     }
 
+    // Preserve explicit Anthropic consent for upgrades from builds before
+    // `dictation_cleanup_cli_provider` existed: users who previously opted into
+    // Claude dictation cleanup or Writing Mode must stay on Claude even if they
+    // use GitHub Copilot for meetings.
+    if settings_value
+        .get("dictation_cleanup_cli_provider")
+        .is_none()
+        && (settings.dictation_cleanup_cli || settings.writing_beta_claude)
+    {
+        settings.dictation_cleanup_cli_provider = "claude_cli".to_string();
+        updated = true;
+    }
+
     updated
 }
 
@@ -3568,5 +3581,53 @@ mod tests {
 
         drop(app);
         let _ = std::fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn legacy_claude_cleanup_and_writing_opt_in_pins_claude_provider() {
+        fn raw_without_provider(s: &AppSettings) -> serde_json::Value {
+            let mut v = serde_json::to_value(s).unwrap();
+            v.as_object_mut()
+                .unwrap()
+                .remove("dictation_cleanup_cli_provider");
+            v
+        }
+
+        // Legacy dictation_cleanup_cli=true without dictation_cleanup_cli_provider
+        // must pin to claude_cli even if meetings.llm_provider is copilot_cli.
+        let mut s = AppSettings::default();
+        s.dictation_cleanup_cli = true;
+        s.meetings.llm_provider = "copilot_cli".into();
+        let raw = raw_without_provider(&s);
+        assert!(apply_settings_migrations(&mut s, &raw));
+        assert_eq!(s.dictation_cleanup_cli_provider, "claude_cli");
+
+        // Legacy writing_beta_claude=true also pins to claude_cli.
+        let mut s2 = AppSettings::default();
+        s2.writing_beta_claude = true;
+        let raw2 = raw_without_provider(&s2);
+        assert!(apply_settings_migrations(&mut s2, &raw2));
+        assert_eq!(s2.dictation_cleanup_cli_provider, "claude_cli");
+
+        // Neither opt-in enabled leaves provider empty (auto).
+        let mut s3 = AppSettings::default();
+        let raw3 = raw_without_provider(&s3);
+        apply_settings_migrations(&mut s3, &raw3);
+        assert_eq!(s3.dictation_cleanup_cli_provider, "");
+
+        // Explicit copilot_cli or explicit empty key already present is preserved.
+        let mut s4 = AppSettings::default();
+        s4.dictation_cleanup_cli = true;
+        s4.dictation_cleanup_cli_provider = "copilot_cli".into();
+        let raw4 = serde_json::to_value(&s4).unwrap();
+        apply_settings_migrations(&mut s4, &raw4);
+        assert_eq!(s4.dictation_cleanup_cli_provider, "copilot_cli");
+
+        let mut s5 = AppSettings::default();
+        s5.dictation_cleanup_cli = true;
+        s5.dictation_cleanup_cli_provider = String::new();
+        let raw5 = serde_json::to_value(&s5).unwrap();
+        apply_settings_migrations(&mut s5, &raw5);
+        assert_eq!(s5.dictation_cleanup_cli_provider, "");
     }
 }

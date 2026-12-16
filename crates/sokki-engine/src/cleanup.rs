@@ -1197,6 +1197,19 @@ impl Engine {
         }
     }
 
+    /// Synchronously stops any warm GitHub Copilot server and waits for its
+    /// child process tree and scratch directory to clean up. Use on app exit.
+    pub fn stop_copilot_sync(&self) {
+        if let Some((_, _, old)) = self
+            .copilot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            old.close();
+        }
+    }
+
     /// One request via the shared warm GitHub Copilot server (writing mode).
     pub fn ask_copilot(
         &self,

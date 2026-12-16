@@ -85,7 +85,7 @@ Most useful keys:
 | `meetings.tasks_prompt_at_ms` | `i64` | `0` | When `tasks_prompt` last changed (Unix ms); 0: never. |
 | `meetings.tasks_flags_claude` | `String` | `""` | What Claude Code may do in "Aufgaben abarbeiten lassen": its `--tools`, `--permission-mode` and `--allowedTools` flags. Empty: Sokki's, which keep it in the meeting's folder with Sokki's read commands (`meeting_core::cli_llm::default_agent_flags`). |
 | `meetings.tasks_flags_codex` | `String` | `""` | The same for Codex: its `--sandbox` and `-c` flags. Empty: Sokki's. |
-| `meetings.tasks_flags_copilot` | `String` | `""` | The same for GitHub Copilot CLI (via the Copilot SDK): `--allow-tool` / `--deny-tool` / `--allow-all-tools` permission flags enforced in Sokki's SDK permission handler. Empty: Sokki's. |
+| `meetings.tasks_flags_copilot` | `String` | `""` | The same for GitHub Copilot: its `--allow-tools`, `--workspace-only`, `--deny-urls`, and `--allow-commands` policy flags. Empty: Sokki's. |
 | `meetings.coach_week_prompt` | `String` | `""` | The prompt of the coach's page "Diese Woche" (every Monday, from the last seven days). Empty: Sokki's own prompt (`sokki_engine::profile::DEFAULT_WEEK_PROMPT`: the week in numbers against the usual, three things to try, Gottman, listening, the week's moments, psychological safety). |
 | `meetings.coach_week_prompt_by` | `String` | `""` | Who last changed `coach_week_prompt` (as `coach_profile_prompt_by`). |
 | `meetings.coach_week_prompt_at_ms` | `i64` | `0` | When `coach_week_prompt` last changed (Unix ms); 0: never. |

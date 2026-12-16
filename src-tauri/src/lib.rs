@@ -1760,6 +1760,7 @@ pub fn run(cli_args: CliArgs) {
         tauri::RunEvent::Exit => {
             window_frame::note_at_quit(app);
             meeting::finalize_on_exit(app);
+            dictation_cleanup::shutdown_on_exit();
             local_api::stop(app);
             hooks::flush();
             // Last: leaves without C++ destructors, which aborted while
@@ -1772,6 +1773,7 @@ pub fn run(cli_args: CliArgs) {
         tauri::RunEvent::Exit => {
             window_frame::note_at_quit(app);
             meeting::finalize_on_exit(app);
+            dictation_cleanup::shutdown_on_exit();
             local_api::stop(app);
             hooks::flush();
         }

@@ -134,7 +134,7 @@ fn copilot_cleans_live_pieces_and_reuses_warm_server() {
     assert!(text2.contains("[cleaned]"), "{text2}");
     assert!(!text2.contains(" äh "), "{text2}");
 
-    engine.stop_copilot();
+    engine.stop_copilot_sync();
     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
     let spawns = log.lines().filter(|l| l.contains("--server")).count();
     assert_eq!(
@@ -151,7 +151,7 @@ fn a_signed_out_copilot_hands_over_instead_of_waiting() {
     let session = engine.begin_cli(Live::new(&[]), "a test", Some(cli), || {});
     let t0 = Instant::now();
     let done = session.finish_by("Hallo äh Welt.", Duration::from_secs(5), &|| false, None);
-    engine.stop_copilot();
+    engine.stop_copilot_sync();
     assert!(
         matches!(done, Finished::Failed(_) | Finished::Late(_)),
         "{done:?}"

@@ -127,5 +127,54 @@ test("with both Claude Code and GitHub Copilot signed in, the provider selector 
     "change_dictation_cleanup_cli_provider_setting",
   );
   expect(saved.at(-1)[1]).toEqual({ provider: "copilot_cli" });
+  await picker.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SHOTS}/settings-both-en.png` });
+});
+
+test("when Claude is installed but signed out and Copilot is signed in, enabling pins copilot_cli and existing Claude opt-in stays on Claude", async ({
+  page,
+}) => {
+  // Case 1: off, Claude signed out, Copilot signed in -> shows GitHub and persists copilot_cli when turned on.
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    extra: {
+      find_llm_clis: [{ ...CLAUDE, logged_in: false }, COPILOT],
+    },
+  });
+  await expect(page.getByText("Clean up with GitHub Copilot")).toBeVisible();
+  await expect(page.getByText(/goes to GitHub/)).toBeVisible();
+  await page
+    .getByRole("checkbox", { name: "Clean up with GitHub Copilot" })
+    .click({ force: true });
+  const providerSaved = await calls(
+    page,
+    "change_dictation_cleanup_cli_provider_setting",
+  );
+  expect(providerSaved.at(-1)[1]).toEqual({ provider: "copilot_cli" });
+  const enabledSaved = await calls(
+    page,
+    "change_dictation_cleanup_cli_setting",
+  );
+  expect(enabledSaved.at(-1)[1]).toEqual({ enabled: true });
+
+  // Case 2: already enabled on claude_cli while Claude is signed out -> stays on Claude instead of flipping to GitHub.
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    appSettings: {
+      dictation_cleanup_cli: true,
+      dictation_cleanup_cli_provider: "claude_cli",
+    },
+    extra: {
+      find_llm_clis: [{ ...CLAUDE, logged_in: false }, COPILOT],
+    },
+  });
+  const picker = page.getByLabel("CLI for dictation cleanup");
+  await expect(picker).toBeVisible();
+  await expect(picker).toHaveValue("claude_cli");
+  await expect(page.getByText("Clean up with Claude")).toBeVisible();
+  await expect(page.getByText(/goes to Anthropic/)).toBeVisible();
 });

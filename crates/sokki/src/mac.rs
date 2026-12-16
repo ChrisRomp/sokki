@@ -717,7 +717,7 @@ pub const TASKS_PROMPT: OwnPrompt = OwnPrompt {
             }
         };
         format!(
-            "{}\n\n[Sokki fills in the variables: {}. Then it adds the answer format, as the system prompt:]\n\n{}\n\n[In the meeting's folder, with the person's own subscription:]\nclaude -p{} {} < prompt\ncodex exec{} {} - < prompt\ncopilot --server --stdio{} {} < prompt",
+            "{}\n\n[Sokki fills in the variables: {}. Then it adds the answer format, as the system prompt:]\n\n{}\n\n[In the meeting's folder, with the person's own subscription:]\nclaude -p{} {} < prompt\ncodex exec{} {} - < prompt\ncopilot (SDK: copilot --server --stdio{}) [Sokki policy: {}]",
             text.trim_end(),
             tasks::VARIABLES
                 .iter()

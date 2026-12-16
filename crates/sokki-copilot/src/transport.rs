@@ -58,6 +58,43 @@ impl ChildGuard {
         buf.iter().cloned().collect::<Vec<_>>().join(" | ")
     }
 
+    /// Returns `true` if the underlying child process has exited (or was
+    /// already reaped/cleared), without reaping a Unix process-group leader so
+    /// its PGID stays reserved until [`shutdown`](Self::shutdown).
+    pub fn has_exited(&mut self) -> bool {
+        let Some(child) = self.child.as_mut() else {
+            return true;
+        };
+        #[cfg(unix)]
+        {
+            let Some(pid) = child.id() else {
+                return true;
+            };
+            // SAFETY: `siginfo_t` is POD; zero-initialization before `waitid`
+            // is standard POSIX usage and `WNOWAIT` guarantees the child is not
+            // reaped so its PGID cannot be reused prematurely.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if rc != 0 {
+                let err = std::io::Error::last_os_error();
+                err.raw_os_error() == Some(libc::ECHILD)
+            } else {
+                info.si_pid != 0
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            matches!(child.try_wait(), Ok(Some(_)))
+        }
+    }
+
     /// Gracefully stop the client and terminate/reap the entire child process tree.
     pub async fn shutdown(mut self, client: Client) {
         let _ = tokio::time::timeout(Duration::from_secs(2), client.stop()).await;
