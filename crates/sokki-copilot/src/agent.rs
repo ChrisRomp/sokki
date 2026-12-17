@@ -854,6 +854,18 @@ impl AgentPolicy {
 
 struct AgentPermissionHandler {
     policy: Arc<AgentPolicy>,
+    #[cfg(test)]
+    before_evaluate: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl AgentPermissionHandler {
+    fn new(policy: Arc<AgentPolicy>) -> Self {
+        Self {
+            policy,
+            #[cfg(test)]
+            before_evaluate: None,
+        }
+    }
 }
 
 #[async_trait]
@@ -865,7 +877,17 @@ impl PermissionHandler for AgentPermissionHandler {
         data: PermissionRequestData,
     ) -> PermissionResult {
         let policy = Arc::clone(&self.policy);
-        match tokio::task::spawn_blocking(move || policy.evaluate(&data)).await {
+        #[cfg(test)]
+        let before_evaluate = self.before_evaluate.clone();
+        match tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(hook) = before_evaluate {
+                hook();
+            }
+            policy.evaluate(&data)
+        })
+        .await
+        {
             Ok(result) => result,
             Err(_) => PermissionResult::reject(Some(
                 "permission evaluation failed; denied by Sokki workflow policy".into(),
@@ -922,10 +944,9 @@ async fn run_agent_on_client(
     opts.mcp.servers = Some(Default::default());
     opts.filesystem = CreateSessionFilesystemOptions::new()
         .with_trust_working_directory(WorkingDirectoryTrust::Session);
-    opts.permissions =
-        SessionPermissionOptions::new().with_on_request(Arc::new(AgentPermissionHandler {
-            policy: Arc::new(policy.clone()),
-        }));
+    opts.permissions = SessionPermissionOptions::new().with_on_request(Arc::new(
+        AgentPermissionHandler::new(Arc::new(policy.clone())),
+    ));
 
     if policy.deny_urls && !policy.allow_all {
         opts.tools = opts
@@ -2381,13 +2402,16 @@ while True:
                 .as_nanos()
         ));
         let ws = root.join("ws");
+        let no_dash_ws = root.join("no_dash_ws");
         let clean_ws = root.join("clean_ws");
         let outside = root.join("outside");
         std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&no_dash_ws).unwrap();
         std::fs::create_dir_all(&clean_ws).unwrap();
         std::fs::create_dir_all(clean_ws.join("sub")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+        std::fs::write(no_dash_ws.join("note.md"), "ok").unwrap();
         std::fs::write(clean_ws.join("note.md"), "ok").unwrap();
         std::fs::write(clean_ws.join("-x=ok"), "ok").unwrap();
 
@@ -2396,11 +2420,12 @@ while True:
         std::os::unix::fs::symlink(&outside, ws.join("-d=dir")).unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("-f")).unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("--")).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("escape")).unwrap();
 
-        let policy =
-            AgentPolicy::from_flags(&ws, &["sokki search", "ls", "dd", "grep"], None, None)
-                .unwrap();
+        // Separate workspace with NO `--` file so post-`--` option validation
+        // is exercised directly rather than short-circuiting on `--` itself.
+        std::os::unix::fs::symlink(outside.join("secret.txt"), no_dash_ws.join("escape")).unwrap();
+
+        let policy = AgentPolicy::from_flags(&ws, &["sokki search", "ls"], None, None).unwrap();
         for denied in [
             "sokki search -- -a=foo",
             "sokki search -a=foo",
@@ -2408,15 +2433,7 @@ while True:
             "sokki search -d=dir/secret.txt",
             "sokki search -- -f",
             "sokki search -- --",
-            "dd -- if=/etc/passwd",
             "ls -- -a=foo",
-            // `--` consumed as an option value (e.g. `-e --`) must NEVER disable
-            // option-syntax or traversal validation for subsequent tokens.
-            "grep -e -- -f/etc/passwd",
-            "grep -e -- -fescape",
-            "sokki search -e -- -C/etc",
-            "sokki search -e -- -fescape",
-            "sokki search -e -- -r",
         ] {
             let req = make_req(
                 PermissionRequestKind::Shell,
@@ -2424,16 +2441,43 @@ while True:
             );
             assert!(
                 is_rejected(&policy.evaluate(&req)),
-                "option-like symlink or post-`--` option operand must be rejected: {denied}"
+                "option-like symlink operand must be rejected: {denied}"
             );
         }
 
+        // Isolated post-`--` option/flag tests where `--` does not exist and
+        // `sokki search -e -- note.md` is verified to pass as a positive control.
+        let no_dash_policy =
+            AgentPolicy::from_flags(&no_dash_ws, &["sokki search"], None, None).unwrap();
+        let positive_no_dash = make_req(
+            PermissionRequestKind::Shell,
+            json!({ "fullCommandText": "sokki search -e -- note.md" }),
+        );
+        assert!(
+            is_approved(&no_dash_policy.evaluate(&positive_no_dash)),
+            "positive control without escaping `--` must pass"
+        );
+        for denied in ["sokki search -e -- -fescape", "sokki search -e -- -r"] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": denied }),
+            );
+            assert!(
+                is_rejected(&no_dash_policy.evaluate(&req)),
+                "post-`--` option or traversal flag must still be rejected: {denied}"
+            );
+        }
+
+        // Clean workspace (no escaping symlinks at all) isolates `grep`/`dd`/`sokki`
+        // post-`--` external path options from both `--` symlinks and CWD traversal.
         let clean_policy =
-            AgentPolicy::from_flags(&clean_ws, &["sokki search", "ls"], None, None).unwrap();
+            AgentPolicy::from_flags(&clean_ws, &["sokki search", "ls", "dd", "grep"], None, None)
+                .unwrap();
         for allowed in [
             "sokki search -- -x=ok",
             "ls -- -x=ok",
             "sokki search --flag=sub/../note.md",
+            "grep -e -- note.md",
         ] {
             let req = make_req(
                 PermissionRequestKind::Shell,
@@ -2441,7 +2485,22 @@ while True:
             );
             assert!(
                 is_approved(&clean_policy.evaluate(&req)),
-                "legitimate literal operand or in-workspace flag value should be approved: {allowed}"
+                "legitimate literal operand or clean positive control should be approved: {allowed}"
+            );
+        }
+        for denied in [
+            "grep -e -- -f/etc/passwd",
+            "sokki search -e -- -C/etc",
+            "dd -- if=/etc/passwd",
+            "dd -e -- if=/etc/passwd",
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": denied }),
+            );
+            assert!(
+                is_rejected(&clean_policy.evaluate(&req)),
+                "post-`--` external path option/assignment on clean workspace must be rejected: {denied}"
             );
         }
 
@@ -2696,6 +2755,139 @@ while True:
             !policy.directory_tree_contained_in_workspace(&entries_root),
             "tree exceeding MAX_TREE_SCAN_ENTRIES ({}) must be rejected",
             MAX_TREE_SCAN_ENTRIES + 1
+        );
+
+        // 3. Cached-height depth check: deterministically populate `completed`
+        //    with a subtree of height 2, then verify cache hits accept at exact
+        //    `depth + height == max_depth` and reject at `depth + height == max_depth + 1`
+        //    without re-scanning directory entries.
+        let cached_root = ws.join("cached_subtree");
+        std::fs::create_dir_all(cached_root.join("c1").join("c2")).unwrap();
+        let canon_cached = std::fs::canonicalize(&cached_root).unwrap();
+        let mut seen = 0usize;
+        let mut active: HashSet<PathBuf> = HashSet::new();
+        let mut completed: HashMap<PathBuf, usize> = HashMap::new();
+        let initial_h = policy.walk_contained_dir(
+            &canon_cached,
+            0,
+            MAX_TREE_SCAN_ENTRIES,
+            4,
+            &mut seen,
+            &mut active,
+            &mut completed,
+        );
+        assert_eq!(initial_h, Some(2));
+        assert_eq!(completed.get(&canon_cached), Some(&2));
+        let seen_after_initial = seen;
+        assert!(seen_after_initial >= 2);
+
+        // Exact depth limit via cache hit: depth 2 + height 2 == 4 <= 4.
+        let hit_at_limit = policy.walk_contained_dir(
+            &canon_cached,
+            2,
+            MAX_TREE_SCAN_ENTRIES,
+            4,
+            &mut seen,
+            &mut active,
+            &mut completed,
+        );
+        assert_eq!(hit_at_limit, Some(2));
+        assert_eq!(
+            seen, seen_after_initial,
+            "cache hit at exact depth limit must not re-scan entries"
+        );
+
+        // One level past depth limit via cache hit: depth 3 + height 2 == 5 > 4.
+        let hit_over_limit = policy.walk_contained_dir(
+            &canon_cached,
+            3,
+            MAX_TREE_SCAN_ENTRIES,
+            4,
+            &mut seen,
+            &mut active,
+            &mut completed,
+        );
+        assert_eq!(hit_over_limit, None);
+        assert_eq!(
+            seen, seen_after_initial,
+            "cache hit over depth limit must reject without re-scanning entries"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn permission_handler_offloads_evaluation_off_tokio_worker() {
+        let root = std::env::temp_dir().join(format!(
+            "sokki-agent-offload-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws = root.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(ws.join("note.md"), "ok").unwrap();
+
+        let policy = Arc::new(AgentPolicy::from_flags(&ws, &["sokki search"], None, None).unwrap());
+        let worker_tid = std::thread::current().id();
+        let eval_tid = Arc::new(std::sync::Mutex::new(None::<std::thread::ThreadId>));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let entered_tx = Arc::new(std::sync::Mutex::new(Some(entered_tx)));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+
+        let eval_tid_hook = Arc::clone(&eval_tid);
+        let entered_tx_hook = Arc::clone(&entered_tx);
+        let release_rx_hook = Arc::clone(&release_rx);
+        let handler = Arc::new(AgentPermissionHandler {
+            policy,
+            before_evaluate: Some(Arc::new(move || {
+                *eval_tid_hook.lock().unwrap() = Some(std::thread::current().id());
+                if let Some(tx) = entered_tx_hook.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let _ = release_rx_hook
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(2));
+            })),
+        });
+
+        let req = make_req(
+            PermissionRequestKind::Read,
+            json!({ "path": ws.join("note.md").to_string_lossy() }),
+        );
+        let handler_task = {
+            let handler = Arc::clone(&handler);
+            tokio::spawn(async move {
+                handler
+                    .handle(SessionId::from("s1"), RequestId::from("r1"), req)
+                    .await
+            })
+        };
+
+        // Wait for the blocking evaluation closure to start; on a single-threaded
+        // Tokio runtime, this only succeeds if `handle` offloaded evaluation to a
+        // blocking worker thread.
+        tokio::time::timeout(std::time::Duration::from_secs(2), entered_rx)
+            .await
+            .expect("permission handler must offload evaluation so async tasks can make progress")
+            .expect("entered channel closed unexpectedly");
+
+        // Confirm another async task on the same single-threaded runtime runs
+        // while `policy.evaluate` is still blocked.
+        let sibling_ran = tokio::spawn(async { true }).await.unwrap();
+        assert!(sibling_ran);
+
+        let _ = release_tx.send(());
+        let result = handler_task.await.unwrap();
+        assert!(is_approved(&result));
+        assert_ne!(
+            *eval_tid.lock().unwrap(),
+            Some(worker_tid),
+            "permission evaluation must run off the Tokio worker thread"
         );
 
         let _ = std::fs::remove_dir_all(&root);
