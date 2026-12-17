@@ -698,13 +698,44 @@ pub fn find_clis_in_background() {
     });
 }
 
+/// Returns `cli_path` as an explicit binary hint for `kind` only when it
+/// belongs to `kind` (either `llm_provider` selects `kind`, or the binary
+/// filename mentions `kind.binary()`). Prevents passing one CLI's custom path
+/// to a different provider's discovery.
+pub fn cli_path_hint<'a>(kind: CliKind, llm_provider: &str, cli_path: &'a str) -> &'a str {
+    let p = cli_path.trim();
+    if p.is_empty() {
+        return "";
+    }
+    if cli_kind(llm_provider) == Some(kind) {
+        return p;
+    }
+    let name = std::path::Path::new(p)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.contains(kind.binary()) {
+        p
+    } else {
+        ""
+    }
+}
+
 /// The CLIs installed here, each with its login state. Takes about a
 /// second per CLI (it asks the CLI); call it off the main thread.
 pub fn found_clis() -> Vec<FoundCli> {
+    found_clis_with_hint("", "")
+}
+
+/// Same as [`found_clis`], also honoring a user-configured `meetings.cli_path`
+/// for its matching provider (`llm_provider` or filename match) so UI
+/// discovery matches runtime provider resolution.
+pub fn found_clis_with_hint(llm_provider: &str, cli_path: &str) -> Vec<FoundCli> {
     [CliKind::Claude, CliKind::Codex, CliKind::Copilot]
         .into_iter()
         .filter_map(|k| {
-            let path = find_cli(k, "")?;
+            let path = find_cli(k, cli_path_hint(k, llm_provider, cli_path))?;
             Some(FoundCli {
                 provider: cli_provider(k).into(),
                 logged_in: meeting_core::cli_llm::logged_in(k, &path),
@@ -3069,5 +3100,45 @@ mod tests {
             2,
             "forced waiter must perform a fresh fetch when forget() invalidated the in-flight fetch"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn found_clis_with_hint_discovers_custom_cli_path_for_matching_provider_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("sokki-llm-found-hint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let custom_copilot = dir.join("custom-copilot-bin");
+        std::fs::write(&custom_copilot, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&custom_copilot, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path_str = custom_copilot.to_string_lossy().into_owned();
+
+        assert_eq!(
+            cli_path_hint(CliKind::Copilot, "claude_cli", &path_str),
+            path_str
+        );
+        assert_eq!(
+            cli_path_hint(CliKind::Claude, "claude_cli", &path_str),
+            path_str
+        );
+        assert_eq!(cli_path_hint(CliKind::Claude, "builtin", &path_str), "");
+
+        let found = found_clis_with_hint("copilot_cli", &path_str);
+        let copilot = found
+            .iter()
+            .find(|c| c.provider == "copilot_cli")
+            .expect("custom copilot cli_path should be discovered");
+        assert_eq!(copilot.path, path_str);
+        let claude = found.iter().find(|c| c.provider == "claude_cli");
+        if let Some(c) = claude {
+            assert_ne!(
+                c.path, path_str,
+                "custom copilot path must not be reported as claude_cli"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

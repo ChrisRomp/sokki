@@ -100,6 +100,9 @@ def read_frame():
         return None
     return json.loads(payload.decode("utf-8"))
 
+sessions = {}
+next_session = 0
+
 while True:
     msg = read_frame()
     if msg is None:
@@ -108,6 +111,7 @@ while True:
     if req_id is None:
         continue
     method = msg.get("method", "")
+    params = msg.get("params") or {}
     if method == "ping":
         result = {"message": "pong", "timestamp": 1, "protocolVersion": 4}
     elif method == "connect":
@@ -150,6 +154,112 @@ while True:
         }
     elif method == "account.getQuota":
         result = {"quotaSnapshots": {}}
+    elif method == "session.create":
+        next_session += 1
+        sid = params.get("sessionId") or f"fake-sess-{next_session}"
+        sys_msg = params.get("systemMessage") or {}
+        sessions[sid] = {
+            "system": sys_msg.get("content", "") if isinstance(sys_msg, dict) else "",
+            "schema": params.get("responseSchema"),
+            "model": params.get("model") or "fake-copilot-1",
+        }
+        result = {"sessionId": sid}
+    elif method == "session.sendAndWait":
+        sid = params.get("sessionId", "")
+        prompt_text = params.get("prompt", "")
+        sess = sessions.get(sid, {})
+        if mode == "logged_out":
+            write_frame({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32000, "message": "Not authenticated: please run copilot login"},
+            })
+            continue
+        if mode == "limit":
+            write_frame({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32000, "message": "429 rate limit exceeded"},
+            })
+            continue
+        sys_prompt = sess.get("system", "")
+        schema = (
+            params.get("responseSchema")
+            or params.get("responseFormat")
+            or sess.get("schema")
+        )
+        schema_props = {}
+        if isinstance(schema, dict):
+            schema_props = (
+                schema.get("properties")
+                or (schema.get("schema") or {}).get("properties")
+                or {}
+            )
+        if "You clean up a dictated transcript" in sys_prompt:
+            text = prompt_text.split("of the transcript:", 1)[-1].strip()
+            reply = "[cleaned] " + " ".join(
+                w for w in text.split() if w.strip(",.") != "äh"
+            )
+        elif "You write a message for the person at this computer" in sys_prompt:
+            lines = [ln.strip() for ln in prompt_text.splitlines() if ln.strip()]
+            reply = "[draft] " + (lines[-1] if lines else prompt_text.strip())
+        elif schema is not None:
+            if "items" in schema_props:
+                reply = json.dumps({"items": []})
+            elif "reply" in schema_props and "workflow" in schema_props:
+                reply = json.dumps(
+                    {
+                        "reply": "Fake Copilot workflow reply",
+                        "workflow": {
+                            "name": "",
+                            "title": "",
+                            "when": "",
+                            "then": "",
+                            "data_to": [],
+                            "tested": False,
+                            "test_summary": "",
+                        },
+                    }
+                )
+            elif "title" in schema_props and "action_items" in schema_props:
+                reply = json.dumps(
+                    {
+                        "title": "Fake meeting about the test",
+                        "tldr": "The team tested the fake CLI and keeps it.",
+                        "summary": [
+                            {"text": "The team tested the fake CLI.", "cites": [1]}
+                        ],
+                        "decisions": [
+                            {"text": "Keep the fake CLI for tests.", "cites": [1]}
+                        ],
+                        "action_items": [
+                            {"owner": None, "text": "Write more tests.", "cites": [1]}
+                        ],
+                    }
+                )
+            else:
+                reply = json.dumps({"done": [], "waiting": [], "skipped": []})
+        else:
+            reply = "Fake meeting about the test"
+        result = {
+            "aborted": False,
+            "messageId": f"m-{next_session}",
+            "response": {
+                "id": f"e-{next_session}",
+                "timestamp": "2026-12-16T00:00:00Z",
+                "type": "assistant.message",
+                "data": {
+                    "messageId": f"m-{next_session}",
+                    "content": reply,
+                    "model": sess.get("model") or "fake-copilot-1",
+                },
+            },
+        }
+    elif method in ("session.disconnect", "session.detach", "session.destroy"):
+        sessions.pop(params.get("sessionId", ""), None)
+        result = {"success": True}
+    elif method == "session.getMessages":
+        result = {"events": []}
     else:
         result = {"success": True}
     write_frame({"jsonrpc": "2.0", "id": req_id, "result": result})

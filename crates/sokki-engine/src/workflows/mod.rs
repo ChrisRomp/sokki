@@ -40,6 +40,7 @@ pub fn tasks_run(kind: CliKind) -> String {
         "\"$SOKKI_BIN\" workflow tasks --agent {}",
         match kind {
             CliKind::Codex => "codex",
+            CliKind::Copilot => "copilot",
             _ => "claude",
         }
     )
@@ -49,6 +50,8 @@ pub fn tasks_run(kind: CliKind) -> String {
 pub fn tasks_agent(run: &str) -> CliKind {
     if run.contains("--agent codex") {
         CliKind::Codex
+    } else if run.contains("--agent copilot") {
+        CliKind::Copilot
     } else {
         CliKind::Claude
     }
@@ -245,9 +248,18 @@ mod tests {
         assert!(h.enabled);
         assert_eq!(h.on, "meeting.note_ready");
         assert_eq!(tasks_agent(&h.run), CliKind::Codex);
-        set_tasks(d.path(), false, CliKind::Codex).unwrap();
+        set_tasks(d.path(), true, CliKind::Copilot).unwrap();
         let cfg = crate::hooks::config::load(d.path()).unwrap();
-        assert!(!cfg.get(TASKS_HOOK).unwrap().enabled);
+        assert_eq!(cfg.hooks.len(), 2);
+        let h = cfg.get(TASKS_HOOK).unwrap();
+        assert!(h.enabled);
+        assert_eq!(tasks_agent(&h.run), CliKind::Copilot);
+        assert!(h.run.contains("--agent copilot"));
+        set_tasks(d.path(), false, CliKind::Copilot).unwrap();
+        let cfg = crate::hooks::config::load(d.path()).unwrap();
+        let h = cfg.get(TASKS_HOOK).unwrap();
+        assert!(!h.enabled);
+        assert_eq!(tasks_agent(&h.run), CliKind::Copilot);
         assert!(text(&d).contains("# my hooks, in git"));
     }
 

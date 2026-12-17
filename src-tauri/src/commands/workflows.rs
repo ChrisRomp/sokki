@@ -50,16 +50,18 @@ pub struct TasksDefaults {
     pub prompt: String,
     pub flags_claude: String,
     pub flags_codex: String,
+    pub flags_copilot: String,
     /// The model each agent runs with ("sonnet", "" = the CLI's own).
     pub model_claude: String,
     pub model_codex: String,
+    pub model_copilot: String,
 }
 
 /// "Aufgaben abarbeiten lassen".
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct TasksRow {
     pub on: bool,
-    /// "claude" or "codex".
+    /// "claude", "codex", or "copilot".
     pub agent: String,
     pub last_status: Option<String>,
     pub last_at: Option<f64>,
@@ -68,7 +70,7 @@ pub struct TasksRow {
 /// An agent that can run workflows.
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct AgentChoice {
-    /// "claude" or "codex".
+    /// "claude", "codex", or "copilot".
     pub id: String,
     pub label: String,
     pub installed: bool,
@@ -129,6 +131,7 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 fn agent_id(kind: CliKind) -> &'static str {
     match kind {
         CliKind::Codex => "codex",
+        CliKind::Copilot => "copilot",
         _ => "claude",
     }
 }
@@ -137,6 +140,7 @@ fn kind_of(id: &str) -> Result<CliKind, String> {
     match id {
         "claude" => Ok(CliKind::Claude),
         "codex" => Ok(CliKind::Codex),
+        "copilot" => Ok(CliKind::Copilot),
         other => Err(format!("unknown agent {other:?}")),
     }
 }
@@ -147,21 +151,17 @@ fn preferred_agent(app: &AppHandle) -> CliKind {
     let provider = crate::settings::get_settings(app).meetings.llm_provider;
     match sokki_engine::llm::cli_kind(&provider) {
         Some(CliKind::Codex) => CliKind::Codex,
+        Some(CliKind::Copilot) => CliKind::Copilot,
         Some(CliKind::Claude) => CliKind::Claude,
-        _ => {
-            if sokki_engine::llm::find_cli(CliKind::Claude, "").is_none()
-                && sokki_engine::llm::find_cli(CliKind::Codex, "").is_some()
-            {
-                CliKind::Codex
-            } else {
-                CliKind::Claude
-            }
-        }
+        _ => [CliKind::Claude, CliKind::Codex, CliKind::Copilot]
+            .into_iter()
+            .find(|&k| sokki_engine::llm::find_cli(k, "").is_some())
+            .unwrap_or(CliKind::Claude),
     }
 }
 
 fn agents() -> Vec<AgentChoice> {
-    [CliKind::Claude, CliKind::Codex]
+    [CliKind::Claude, CliKind::Codex, CliKind::Copilot]
         .into_iter()
         .map(|k| AgentChoice {
             id: agent_id(k).into(),
@@ -262,8 +262,13 @@ fn view(app: &AppHandle) -> Result<WorkflowsView, String> {
             CliKind::Codex,
             &tasks::READ_COMMANDS,
         ),
+        flags_copilot: meeting_core::cli_llm::default_agent_flags(
+            CliKind::Copilot,
+            &tasks::READ_COMMANDS,
+        ),
         model_claude: sokki_engine::llm::default_cli_model(CliKind::Claude).to_string(),
         model_codex: sokki_engine::llm::default_cli_model(CliKind::Codex).to_string(),
+        model_copilot: sokki_engine::llm::default_cli_model(CliKind::Copilot).to_string(),
     };
     Ok(WorkflowsView {
         tasks: tasks_row,
@@ -542,15 +547,16 @@ pub async fn workflows_chat(
 const SKILL: &str = include_str!("../../../docs/skills/sokki/SKILL.md");
 
 /// Puts Sokki's skill where the person's AI tools look for skills
-/// (Claude Code: ~/.claude/skills, Codex: ~/.codex/skills), so they know
-/// the `sokki` command and how to write hooks. Returns where it went.
+/// (Claude Code: ~/.claude/skills, Codex: ~/.codex/skills, GitHub Copilot:
+/// ~/.copilot/skills), so they know the `sokki` command and how to write hooks.
+/// Returns where it went.
 #[tauri::command]
 #[specta::specta]
 pub async fn workflows_install_skill() -> Result<Vec<String>, String> {
     blocking(|| {
         let home = crate::utils::home_dir().ok_or("no home folder")?;
         let mut out = Vec::new();
-        for base in [".claude", ".codex"] {
+        for base in [".claude", ".codex", ".copilot"] {
             if !home.join(base).is_dir() {
                 continue;
             }
@@ -562,7 +568,7 @@ pub async fn workflows_install_skill() -> Result<Vec<String>, String> {
         }
         if out.is_empty() {
             return Err(format!(
-                "Neither Claude Code nor Codex is set up on this {}",
+                "Neither Claude Code, Codex, nor GitHub Copilot is set up on this {}",
                 if cfg!(windows) { "PC" } else { "Mac" }
             ));
         }
@@ -580,8 +586,17 @@ mod plain_path_tests {
     #[test]
     fn drops_the_long_path_prefix() {
         let p = |s: &str| plain_path(PathBuf::from(s));
-        assert_eq!(p(r"\\?\C:\Users\a\Sokki"), PathBuf::from(r"C:\Users\a\Sokki"));
-        assert_eq!(p(r"\\?\UNC\server\share\Sokki"), PathBuf::from(r"\\server\share\Sokki"));
-        assert_eq!(p("/Applications/Sokki.app"), PathBuf::from("/Applications/Sokki.app"));
+        assert_eq!(
+            p(r"\\?\C:\Users\a\Sokki"),
+            PathBuf::from(r"C:\Users\a\Sokki")
+        );
+        assert_eq!(
+            p(r"\\?\UNC\server\share\Sokki"),
+            PathBuf::from(r"\\server\share\Sokki")
+        );
+        assert_eq!(
+            p("/Applications/Sokki.app"),
+            PathBuf::from("/Applications/Sokki.app")
+        );
     }
 }

@@ -360,7 +360,7 @@ timeout = "20m"
 
 After each note, `sokki workflow tasks` takes the person's own open tasks
 (owner is `SOKKI_USER_NAME`, "Ich" or "Me"; tasks without an owner are left
-out) and hands them to their Claude Code or Codex in agent mode
+out) and hands them to their Claude Code, Codex or GitHub Copilot in agent mode
 (`meeting_core::cli_llm::Agent`): it works in
 `<app data>/workflows/<meeting>/` only, may read and write files there and
 run `sokki search|get|meetings|tasks|decisions|people`, nothing else (no
@@ -373,10 +373,10 @@ Gmail or Apple Mail only when they click Send; a file opens; anything can
 be dropped.
 
 The prompt and the flags are the person's: the gear on the row shows the
-exact command (Claude Code or Codex) with its flags in a field, and the
+exact command (Claude Code, Codex or GitHub Copilot) with its flags in a field, and the
 prompt with its variables marked, both editable (design G, Robin
 3.12.2026); the same from the terminal with `sokki prompt get|set|reset
-tasks` and `sokki config meetings.tasks_flags_claude|codex` (CLI.md,
+tasks` and `sokki config meetings.tasks_flags_claude|codex|copilot` (CLI.md,
 "Workflows"). Sokki's own prompt is in the app's language
 (`sokki_engine::workflows::tasks::default_prompt`). Measured 6 Dec 2026 on
 a made-up meeting (two own tasks, two other people with addresses): Claude
@@ -389,10 +389,11 @@ Measured on a made-up meeting with two tasks (2 Dec 2026): Claude Code
 
 ### "Neuer Workflow"
 
-The panel on the right: the person describes a workflow, their Claude Code
-or Codex writes it into hooks.toml **switched off**, with its script next
-to it, tries it with `sokki hooks test NAME`, and answers with a card
-(when, then, the test, where data goes). The person switches it on. The
+The panel on the right: the person describes a workflow, their Claude Code,
+Codex, or GitHub Copilot writes it into hooks.toml **switched off**, with its
+script next to it, validates `hooks.toml` with `sokki hooks list`, and answers
+with a card (when, then, how to test it with `sokki hooks test NAME`, where
+data goes). The person tests and switches it on. The
 agent may change only the hook it added, never others and never
 `sokki-tasks`; Sokki checks the card against the file and switches the hook
 off again if the agent left it on (`sokki_engine::workflows::chat`). It

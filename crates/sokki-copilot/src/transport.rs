@@ -10,6 +10,8 @@ use std::time::Duration;
 use copilot_sdk::{Client, ClientMode};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+#[cfg(test)]
+use tokio::sync::Notify;
 
 use crate::error::{classify_error, CopilotError, FailureKind};
 
@@ -47,15 +49,110 @@ pub struct ChildGuard {
     job: Option<win_job::WinJob>,
     temp_dir: Option<PathBuf>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    #[cfg(test)]
+    stderr_notify: Arc<Notify>,
 }
 
 impl ChildGuard {
     /// Return the last few lines written to stderr by the child process.
+    ///
+    /// Intended for single-owner child lifetimes (one-shot calls and warm-server
+    /// startup handshakes before any turn runs). Multi-turn warm servers must
+    /// not attribute process-wide stderr to individual turns.
     pub fn stderr_summary(&self) -> String {
-        let Ok(buf) = self.stderr_tail.lock() else {
+        let Ok(ring) = self.stderr_tail.lock() else {
             return String::new();
         };
-        buf.iter().cloned().collect::<Vec<_>>().join(" | ")
+        ring.iter().cloned().collect::<Vec<_>>().join(" | ")
+    }
+
+    /// Wait until the background stderr reader has buffered a line matching
+    /// `needle`, or `timeout` elapses. Used by regression tests to eliminate
+    /// scheduling races between stdout responses and stderr ingestion.
+    #[cfg(test)]
+    pub(crate) async fn wait_for_stderr_contains(&self, needle: &str, timeout: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.stderr_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.stderr_summary().contains(needle) {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                return self.stderr_summary().contains(needle);
+            }
+        }
+    }
+
+    /// Returns `true` if the underlying child process has exited (or was
+    /// already reaped/cleared), without reaping a Unix process-group leader so
+    /// its PGID stays reserved until [`shutdown`](Self::shutdown).
+    pub fn has_exited(&mut self) -> bool {
+        let Some(child) = self.child.as_mut() else {
+            return true;
+        };
+        #[cfg(unix)]
+        {
+            let Some(pid) = child.id() else {
+                return true;
+            };
+            // SAFETY: `siginfo_t` is POD; zero-initialization before `waitid`
+            // is standard POSIX usage and `WNOWAIT` guarantees the child is not
+            // reaped so its PGID cannot be reused prematurely.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if rc != 0 {
+                let err = std::io::Error::last_os_error();
+                err.raw_os_error() == Some(libc::ECHILD)
+            } else {
+                info.si_signo != 0
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            matches!(child.try_wait(), Ok(Some(_)))
+        }
+    }
+
+    /// Immediately terminate the entire child process tree, reap the leader
+    /// process, and remove the ephemeral scratch directory. Used when startup
+    /// is cancelled mid-handshake so callers (e.g. `WarmClient::force_close`)
+    /// never return while the child is still exiting or unreaped.
+    pub async fn kill_and_wait(mut self) {
+        if let Some(child) = self.child.as_mut() {
+            #[cfg(windows)]
+            if let Some(job) = self.job.take() {
+                job.terminate();
+                drop(job);
+            }
+            #[cfg(unix)]
+            if let Some(pgid) = child.id() {
+                let _ = signal_process_group(pgid, libc::SIGKILL);
+            }
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            self.child = None;
+        } else {
+            #[cfg(windows)]
+            if let Some(job) = self.job.take() {
+                job.terminate();
+            }
+        }
+        if let Some(dir) = self.temp_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     /// Gracefully stop the client and terminate/reap the entire child process tree.
@@ -434,7 +531,8 @@ pub fn create_scratch_dirs() -> Result<(PathBuf, PathBuf, PathBuf), CopilotError
     Ok((root, work_dir, config_dir))
 }
 
-/// Spawn `binary` in stdio server mode and complete the SDK protocol handshake.
+/// Spawn `binary` in stdio server mode (`ClientMode::Empty`, ephemeral scratch
+/// working directory) and complete the SDK protocol handshake.
 ///
 /// When `env_path` is provided, it is set as the child's `PATH` so launchers
 /// (Homebrew, npm, nvm, Volta, Windows shims) can resolve their runtime even
@@ -445,11 +543,104 @@ pub async fn spawn_client(
     startup_timeout: Duration,
     env_path: Option<&str>,
 ) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
-    let (root, work_dir, config_dir) = create_scratch_dirs()?;
+    spawn_client_with_options(
+        binary,
+        background,
+        startup_timeout,
+        env_path,
+        ClientMode::Empty,
+        None,
+    )
+    .await
+}
+
+/// Spawn `binary` in stdio server mode with an explicit [`ClientMode`] and
+/// optional caller-owned `working_dir`.
+///
+/// Even when `working_dir` is provided, an isolated ephemeral scratch directory
+/// is still created for `config_dir` and removed on shutdown/drop; the caller's
+/// `working_dir` itself is never deleted.
+pub async fn spawn_client_with_options(
+    binary: &Path,
+    background: bool,
+    startup_timeout: Duration,
+    env_path: Option<&str>,
+    mode: ClientMode,
+    working_dir: Option<&Path>,
+) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    spawn_client_inner(
+        binary,
+        background,
+        startup_timeout,
+        env_path,
+        mode,
+        working_dir,
+        None,
+    )
+    .await
+}
+
+/// Spawn `binary` in stdio server mode (`ClientMode::Empty`) with cooperative
+/// startup cancellation. If `cancel_rx` becomes `true` before the protocol
+/// handshake finishes, the spawned process tree is immediately terminated and
+/// reaped and its scratch directory is removed before this future returns.
+pub async fn spawn_client_cancellable(
+    binary: &Path,
+    background: bool,
+    startup_timeout: Duration,
+    env_path: Option<&str>,
+    cancel_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    spawn_client_inner(
+        binary,
+        background,
+        startup_timeout,
+        env_path,
+        ClientMode::Empty,
+        None,
+        Some(cancel_rx),
+    )
+    .await
+}
+
+async fn wait_for_cancel(cancel_rx: Option<&mut tokio::sync::watch::Receiver<bool>>) {
+    match cancel_rx {
+        Some(rx) => loop {
+            if *rx.borrow() {
+                return;
+            }
+            if rx.changed().await.is_err() {
+                return;
+            }
+        },
+        None => std::future::pending::<()>().await,
+    }
+}
+
+async fn spawn_client_inner(
+    binary: &Path,
+    background: bool,
+    startup_timeout: Duration,
+    env_path: Option<&str>,
+    mode: ClientMode,
+    working_dir: Option<&Path>,
+    mut cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+        return Err(CopilotError::new(
+            FailureKind::Failed,
+            "warm copilot client closed during startup",
+        ));
+    }
+    let (root, scratch_work_dir, config_dir) = create_scratch_dirs()?;
+    let effective_work_dir = match working_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => scratch_work_dir,
+    };
     let args = spawn_args();
 
     let mut cmd = build_command(binary, &args, background, env_path);
-    cmd.current_dir(&work_dir)
+    cmd.current_dir(&effective_work_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -535,8 +726,12 @@ pub async fn spawn_client(
     let stderr = child.stderr.take();
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_LIMIT)));
+    #[cfg(test)]
+    let stderr_notify = Arc::new(Notify::new());
     if let Some(stderr) = stderr {
         let tail = Arc::clone(&stderr_tail);
+        #[cfg(test)]
+        let notify = Arc::clone(&stderr_notify);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -545,12 +740,14 @@ pub async fn spawn_client(
                     continue;
                 }
                 log::debug!("copilot stderr: {trimmed}");
-                if let Ok(mut guard) = tail.lock() {
-                    if guard.len() >= STDERR_RING_LIMIT {
-                        guard.pop_front();
+                if let Ok(mut ring) = tail.lock() {
+                    if ring.len() >= STDERR_RING_LIMIT {
+                        ring.pop_front();
                     }
-                    guard.push_back(trimmed.to_string());
+                    ring.push_back(trimmed.to_string());
                 }
+                #[cfg(test)]
+                notify.notify_waiters();
             }
         });
     }
@@ -561,34 +758,53 @@ pub async fn spawn_client(
         job,
         temp_dir: Some(root),
         stderr_tail,
+        #[cfg(test)]
+        stderr_notify,
     };
 
-    let client = Client::from_streams(ClientMode::Empty, stdout, stdin, work_dir.clone())
-        .map_err(|e| classify_error(&e.to_string(), &guard.stderr_summary()))?;
-
-    match tokio::time::timeout(startup_timeout, client.verify_protocol_version()).await {
-        Ok(Ok(())) => Ok((client, guard, work_dir, config_dir)),
-        Ok(Err(e)) => {
-            // Give the stderr reader task a brief tick to drain final lines
-            // written right before the child exited.
-            tokio::time::sleep(Duration::from_millis(25)).await;
+    let client = match Client::from_streams(mode, stdout, stdin, effective_work_dir.clone()) {
+        Ok(client) => client,
+        Err(e) => {
             let stderr = guard.stderr_summary();
-            guard.shutdown(client).await;
-            Err(classify_error(&e.to_string(), &stderr))
+            guard.kill_and_wait().await;
+            return Err(classify_error(&e.to_string(), &stderr));
         }
-        Err(_) => {
-            let stderr = guard.stderr_summary();
-            guard.shutdown(client).await;
+    };
+
+    let handshake = tokio::time::timeout(startup_timeout, client.verify_protocol_version());
+    tokio::select! {
+        res = handshake => match res {
+            Ok(Ok(())) => Ok((client, guard, effective_work_dir, config_dir)),
+            Ok(Err(e)) => {
+                // Give the stderr reader task a brief tick to drain final lines
+                // written right before the child exited.
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let stderr = guard.stderr_summary();
+                guard.shutdown(client).await;
+                Err(classify_error(&e.to_string(), &stderr))
+            }
+            Err(_) => {
+                let stderr = guard.stderr_summary();
+                guard.shutdown(client).await;
+                Err(CopilotError::new(
+                    FailureKind::Timeout,
+                    if stderr.is_empty() {
+                        format!(
+                            "copilot server handshake timed out after {}s",
+                            startup_timeout.as_secs()
+                        )
+                    } else {
+                        format!("copilot server handshake timed out: {stderr}")
+                    },
+                ))
+            }
+        },
+        _ = wait_for_cancel(cancel_rx.as_mut()) => {
+            drop(client);
+            guard.kill_and_wait().await;
             Err(CopilotError::new(
-                FailureKind::Timeout,
-                if stderr.is_empty() {
-                    format!(
-                        "copilot server handshake timed out after {}s",
-                        startup_timeout.as_secs()
-                    )
-                } else {
-                    format!("copilot server handshake timed out: {stderr}")
-                },
+                FailureKind::Failed,
+                "warm copilot client closed during startup",
             ))
         }
     }

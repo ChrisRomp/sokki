@@ -131,10 +131,33 @@ export const ModelsStep: React.FC<ModelsProps> = ({
           // switch to the model once signed in, setup goes on meanwhile.
           void commands.setUpLlmCli(account.provider, account.model);
         }
-        // Without Gemma, Claude Code cleans the dictations too: the
-        // consent line names them.
-        if (noGemma && account.provider === "claude_cli")
-          await commands.changeDictationCleanupCliSetting(true);
+        // Without Gemma, Claude Code or GitHub Copilot cleans the dictations
+        // too: the consent line names them.
+        if (
+          noGemma &&
+          (account.provider === "claude_cli" ||
+            account.provider === "copilot_cli")
+        ) {
+          const providerResult =
+            await commands.changeDictationCleanupCliProviderSetting(
+              account.provider,
+            );
+          if (providerResult.status === "error") {
+            console.error(
+              "Failed to set the dictation cleanup provider",
+              providerResult.error,
+            );
+          } else {
+            const enableResult =
+              await commands.changeDictationCleanupCliSetting(true);
+            if (enableResult.status === "error") {
+              console.error(
+                "Failed to enable CLI dictation cleanup",
+                enableResult.error,
+              );
+            }
+          }
+        }
         await refreshSettings();
       }
     }
@@ -282,7 +305,8 @@ export const ModelsStep: React.FC<ModelsProps> = ({
             {account &&
               noGemma &&
               t(
-                account.provider === "claude_cli"
+                account.provider === "claude_cli" ||
+                  account.provider === "copilot_cli"
                   ? "onboarding.models.consentNoGemmaClaude"
                   : "onboarding.models.consentNoGemma",
                 {

@@ -247,6 +247,62 @@ test("the tasks gear: the real command and Sokki's prompt, both editable", async
   await expect
     .poll(async () => (await settingsCalls(page)).at(-1)?.tasks_flags_codex)
     .toBe("--sandbox danger-full-access");
+
+  // GitHub Copilot has its own SDK command and Sokki policy flags.
+  await details.getByRole("tab", { name: "GitHub Copilot" }).click();
+  await expect(details).toContainText(
+    "copilot --server --stdio — Sokki-SDK-Richtlinie:",
+  );
+  await expect(flags).toHaveValue(
+    /--allow-tools Read,Edit,Write,Bash --workspace-only --deny-urls --allow-commands "sokki search/,
+  );
+  await flags.fill("--allow-all");
+  await flags.blur();
+  await expect
+    .poll(async () => (await settingsCalls(page)).at(-1)?.tasks_flags_copilot)
+    .toBe("--allow-all");
+});
+
+test("tasks workflow can switch to GitHub Copilot and preserves agent when toggled off", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__wfAgents = [
+      { id: "claude", label: "Claude Code", installed: true },
+      { id: "codex", label: "Codex", installed: false },
+      { id: "copilot", label: "GitHub Copilot", installed: true },
+    ];
+  });
+  await open(page, de);
+  await page.setViewportSize({ width: 1120, height: 1600 });
+  const row = page.locator("[data-workflow='tasks']");
+  const picker = row.locator("select");
+  await expect(picker).toBeVisible();
+  await expect(picker).toHaveValue("claude");
+  await picker.selectOption("copilot");
+  await expect
+    .poll(async () =>
+      (await calls(page)).some(
+        ([c, a]) =>
+          c === "workflows_set_tasks" && a.on === true && a.agent === "copilot",
+      ),
+    )
+    .toBe(true);
+  await expect(row).toContainText("GitHub Copilot");
+  await expect(row).toContainText("GitHub");
+  await row
+    .getByRole("checkbox", { name: "Aufgaben abarbeiten lassen" })
+    .click({ force: true });
+  await expect
+    .poll(async () =>
+      (await calls(page)).some(
+        ([c, a]) =>
+          c === "workflows_set_tasks" &&
+          a.on === false &&
+          a.agent === "copilot",
+      ),
+    )
+    .toBe(true);
 });
 
 test("an own hook's gear shows its hooks.toml entry and how to try it", async ({

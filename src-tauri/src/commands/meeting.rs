@@ -856,12 +856,16 @@ pub struct FoundLlmCli {
 }
 
 /// The coding CLIs installed here, each with its login state. About a
-/// second per CLI, off the main thread.
+/// second per CLI, off the main thread. Honors `meetings.cli_path` for its
+/// matching provider so Settings disclosure matches runtime resolution.
 #[tauri::command]
 #[specta::specta]
-pub async fn find_llm_clis() -> Result<Vec<FoundLlmCli>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        sokki_engine::llm::found_clis()
+pub async fn find_llm_clis(app: AppHandle) -> Result<Vec<FoundLlmCli>, String> {
+    let settings = crate::settings::get_settings(&app);
+    let llm_provider = settings.meetings.llm_provider;
+    let cli_path = settings.meetings.cli_path;
+    tauri::async_runtime::spawn_blocking(move || {
+        sokki_engine::llm::found_clis_with_hint(&llm_provider, &cli_path)
             .into_iter()
             .map(|c| FoundLlmCli {
                 provider: c.provider,

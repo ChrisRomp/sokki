@@ -164,7 +164,7 @@ function flagsOk(line: string): boolean {
   return q === null;
 }
 
-type AgentId = "claude" | "codex";
+type AgentId = "claude" | "codex" | "copilot";
 
 /** "Aufgaben abarbeiten lassen": the command per agent with its editable
  * flags, and the prompt with its variables. Saved when the field is left;
@@ -175,7 +175,11 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
   const { settings, refreshSettings } = useSettings();
   const ms = settings?.meetings as MeetingSettings | undefined;
   const [tab, setTab] = useState<AgentId>(
-    view.tasks.agent === "codex" ? "codex" : "claude",
+    view.tasks.agent === "codex"
+      ? "codex"
+      : view.tasks.agent === "copilot"
+        ? "copilot"
+        : "claude",
   );
   const [promptDraft, setPromptDraft] = useState<string | null>(null);
   const [flagsDraft, setFlagsDraft] = useState<string | null>(null);
@@ -211,8 +215,18 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
       })
     : "";
 
-  const flagsKey = tab === "codex" ? "tasks_flags_codex" : "tasks_flags_claude";
-  const defaultFlags = tab === "codex" ? d.flags_codex : d.flags_claude;
+  const flagsKey =
+    tab === "codex"
+      ? "tasks_flags_codex"
+      : tab === "copilot"
+        ? "tasks_flags_copilot"
+        : "tasks_flags_claude";
+  const defaultFlags =
+    tab === "codex"
+      ? d.flags_codex
+      : tab === "copilot"
+        ? d.flags_copilot
+        : d.flags_claude;
   const ownFlags = (ms[flagsKey] ?? "").trim() !== "";
   const flags = flagsDraft ?? (ownFlags ? (ms[flagsKey] ?? "") : defaultFlags);
   const saveFlags = (text: string) => {
@@ -225,11 +239,26 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
     if (mine === (ms[flagsKey] ?? "")) return;
     void save({ [flagsKey]: mine } as Partial<MeetingSettings>);
   };
-  const model = tab === "codex" ? d.model_codex : d.model_claude;
+  const model =
+    tab === "codex"
+      ? d.model_codex
+      : tab === "copilot"
+        ? d.model_copilot
+        : d.model_claude;
   const head =
-    (tab === "codex" ? "codex exec" : "claude -p") +
-    (model ? ` --model ${model}` : "");
-  const agentLabel = tab === "codex" ? "Codex" : "Claude Code";
+    tab === "copilot"
+      ? model
+        ? t("workflows.copilotPolicyHeadModel", { model })
+        : t("workflows.copilotPolicyHead")
+      : (tab === "codex" ? "codex exec" : "claude -p") +
+        (model ? ` --model ${model}` : "") +
+        " \\";
+  const agentLabel =
+    tab === "codex"
+      ? "Codex"
+      : tab === "copilot"
+        ? "GitHub Copilot"
+        : "Claude Code";
   const german = i18n.language.toLowerCase().startsWith("de");
 
   const link =
@@ -245,7 +274,7 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
           role="tablist"
           className="inline-flex rounded-lg border border-line p-0.5 bg-[var(--vb-sidebar)]"
         >
-          {(["claude", "codex"] as AgentId[]).map((a) => (
+          {(["claude", "codex", "copilot"] as AgentId[]).map((a) => (
             <button
               key={a}
               type="button"
@@ -260,7 +289,11 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
                 tab === a ? "bg-wash text-text" : "text-ink-3 hover:text-text"
               }`}
             >
-              {a === "codex" ? "Codex" : "Claude Code"}
+              {a === "codex"
+                ? "Codex"
+                : a === "copilot"
+                  ? "GitHub Copilot"
+                  : "Claude Code"}
             </button>
           ))}
         </div>
@@ -269,7 +302,7 @@ export const TasksDetails: React.FC<{ view: WorkflowsView }> = ({ view }) => {
         </span>
       </div>
       <div className="rounded-lg border border-line bg-[var(--vb-sidebar)] px-3 py-2 font-mono text-[12px] leading-[19px] focus-within:border-logo-primary">
-        <div className="text-ink-3 select-text">{head} \</div>
+        <div className="text-ink-3 select-text">{head}</div>
         <GrowField
           value={flags}
           className="ps-3"

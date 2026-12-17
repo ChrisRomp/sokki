@@ -79,6 +79,8 @@ export type Scenario = {
   machine?: Record<string, unknown>;
   /** Overrides for the meeting settings, e.g. the language model. */
   meetingSettings?: Record<string, unknown>;
+  /** Overrides for top-level app settings (e.g. dictation_cleanup_cli). */
+  appSettings?: Record<string, unknown>;
   /** The coach's pages: invented ones ("full", the default), or none
    * written yet ("none"). */
   coach?: "full" | "none";
@@ -410,6 +412,7 @@ function fixtures(s: Scenario) {
       },
       videos: { enabled: true, display: null },
       custom_words: ["Sokki", "Parakeet", "Obsidian", "Tauri"],
+      ...s.appSettings,
     },
     meetings,
     // What Search finds (search_passages, search_thread): invented turns,
@@ -1711,9 +1714,10 @@ export async function open(page: Page, s: Scenario) {
             hooks_error: null,
             hooks_file: "~/.config/sokki/hooks.toml",
             waiting: wf.waiting,
-            agents: [
+            agents: w.__wfAgents ?? [
               { id: "claude", label: "Claude Code", installed: true },
               { id: "codex", label: "Codex", installed: false },
+              { id: "copilot", label: "GitHub Copilot", installed: false },
             ],
             slack_available: true,
             slack_connected: false,
@@ -1725,8 +1729,11 @@ export async function open(page: Page, s: Scenario) {
                 '--tools Read,Edit,Write,Bash --permission-mode dontAsk --allowedTools "Read(./**),Edit(./**),Bash(sokki search:*),Bash(sokki get:*),Bash(sokki meetings:*),Bash(sokki tasks:*),Bash(sokki decisions:*),Bash(sokki people:*)"',
               flags_codex:
                 "--sandbox workspace-write -c 'web_search=\"disabled\"'",
+              flags_copilot:
+                '--allow-tools Read,Edit,Write,Bash --workspace-only --deny-urls --allow-commands "sokki search,sokki get,sokki meetings,sokki tasks,sokki decisions,sokki people"',
               model_claude: "opus",
               model_codex: "",
+              model_copilot: "",
             },
             sokki_bin:
               "/Applications/Sokki.app/Contents/Resources/resources/bin/sokki",
@@ -1936,6 +1943,14 @@ export async function open(page: Page, s: Scenario) {
           (data.settings as any).english_spelling = a.value;
           return null;
         },
+        change_dictation_cleanup_cli_setting: (a) => {
+          (data.settings as any).dictation_cleanup_cli = a.enabled;
+          return null;
+        },
+        change_dictation_cleanup_cli_provider_setting: (a) => {
+          (data.settings as any).dictation_cleanup_cli_provider = a.provider;
+          return null;
+        },
         dictionary_add_typo_fix: (a) => {
           for (const t of s.typos ?? [])
             if (t.typed === a.typed) t.fixed = true;
@@ -1978,6 +1993,8 @@ export async function open(page: Page, s: Scenario) {
           if (s.extra && cmd in s.extra) {
             const v = s.extra[cmd] as any;
             if (v && typeof v === "object" && "__throw" in v) throw v.__throw;
+            if (v && typeof v === "object" && "__pending" in v)
+              return new Promise(() => {});
             return v;
           }
           const f = answers[cmd];

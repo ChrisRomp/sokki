@@ -636,8 +636,15 @@ pub struct AppSettings {
     /// 3.12.2026: "aufbereiten möglich wenn man CLI hinterlegt").
     #[serde(default)]
     pub dictation_cleanup_cli: bool,
-    /// Claude's model for the dictation cleanup: "sonnet" or "haiku".
-    /// Empty: `dictation_cleanup::DEFAULT_CLI_MODEL`.
+    /// Which signed-in CLI cleans dictations when `dictation_cleanup_cli` is
+    /// on: `"claude_cli"`, `"copilot_cli"`, or `""` (auto: follows
+    /// `meetings.llm_provider` when it is Claude or Copilot, else whichever is
+    /// installed, preferring Claude).
+    #[serde(default)]
+    pub dictation_cleanup_cli_provider: String,
+    /// Model for CLI dictation cleanup: for Claude `"sonnet"` or `"haiku"`
+    /// (empty: `dictation_cleanup::DEFAULT_CLI_MODEL`); for GitHub Copilot any
+    /// available Copilot model ID (empty: Copilot's default).
     #[serde(default)]
     pub dictation_cleanup_cli_model: String,
     /// Fix typos as you type, in the apps where macOS doesn't (Chrome, Slack,
@@ -816,6 +823,10 @@ pub struct MeetingSettings {
     /// The same for Codex: its `--sandbox` and `-c` flags. Empty: Sokki's.
     #[serde(default)]
     pub tasks_flags_codex: String,
+    /// The same for GitHub Copilot: its `--allow-tools`, `--workspace-only`,
+    /// `--deny-urls`, and `--allow-commands` policy flags. Empty: Sokki's.
+    #[serde(default)]
+    pub tasks_flags_copilot: String,
     /// The prompt of the coach's page "Diese Woche" (every Monday, from
     /// the last seven days). Empty: Sokki's own prompt
     /// (`sokki_engine::profile::DEFAULT_WEEK_PROMPT`: the week in numbers
@@ -1098,6 +1109,7 @@ impl Default for MeetingSettings {
             tasks_prompt_at_ms: 0,
             tasks_flags_claude: String::new(),
             tasks_flags_codex: String::new(),
+            tasks_flags_copilot: String::new(),
             coach_week_prompt: String::new(),
             coach_week_prompt_by: String::new(),
             coach_week_prompt_at_ms: 0,
@@ -1872,6 +1884,7 @@ pub fn get_default_settings() -> AppSettings {
         filler_word_removal_enabled: default_filler_word_removal_enabled(),
         dictation_cleanup_enabled: default_dictation_cleanup_enabled(),
         dictation_cleanup_cli: false,
+        dictation_cleanup_cli_provider: String::new(),
         dictation_cleanup_cli_model: String::new(),
         autocorrect_enabled: true,
         autocorrect_add_words: true,
@@ -2326,6 +2339,19 @@ fn apply_settings_migrations(
         } else {
             OverlayStyle::Live
         };
+        updated = true;
+    }
+
+    // Preserve explicit Anthropic consent for upgrades from builds before
+    // `dictation_cleanup_cli_provider` existed: users who previously opted into
+    // Claude dictation cleanup or Writing Mode must stay on Claude even if they
+    // use GitHub Copilot for meetings.
+    if settings_value
+        .get("dictation_cleanup_cli_provider")
+        .is_none()
+        && (settings.dictation_cleanup_cli || settings.writing_beta_claude)
+    {
+        settings.dictation_cleanup_cli_provider = "claude_cli".to_string();
         updated = true;
     }
 
@@ -3555,5 +3581,53 @@ mod tests {
 
         drop(app);
         let _ = std::fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn legacy_claude_cleanup_and_writing_opt_in_pins_claude_provider() {
+        fn raw_without_provider(s: &AppSettings) -> serde_json::Value {
+            let mut v = serde_json::to_value(s).unwrap();
+            v.as_object_mut()
+                .unwrap()
+                .remove("dictation_cleanup_cli_provider");
+            v
+        }
+
+        // Legacy dictation_cleanup_cli=true without dictation_cleanup_cli_provider
+        // must pin to claude_cli even if meetings.llm_provider is copilot_cli.
+        let mut s = AppSettings::default();
+        s.dictation_cleanup_cli = true;
+        s.meetings.llm_provider = "copilot_cli".into();
+        let raw = raw_without_provider(&s);
+        assert!(apply_settings_migrations(&mut s, &raw));
+        assert_eq!(s.dictation_cleanup_cli_provider, "claude_cli");
+
+        // Legacy writing_beta_claude=true also pins to claude_cli.
+        let mut s2 = AppSettings::default();
+        s2.writing_beta_claude = true;
+        let raw2 = raw_without_provider(&s2);
+        assert!(apply_settings_migrations(&mut s2, &raw2));
+        assert_eq!(s2.dictation_cleanup_cli_provider, "claude_cli");
+
+        // Neither opt-in enabled leaves provider empty (auto).
+        let mut s3 = AppSettings::default();
+        let raw3 = raw_without_provider(&s3);
+        apply_settings_migrations(&mut s3, &raw3);
+        assert_eq!(s3.dictation_cleanup_cli_provider, "");
+
+        // Explicit copilot_cli or explicit empty key already present is preserved.
+        let mut s4 = AppSettings::default();
+        s4.dictation_cleanup_cli = true;
+        s4.dictation_cleanup_cli_provider = "copilot_cli".into();
+        let raw4 = serde_json::to_value(&s4).unwrap();
+        apply_settings_migrations(&mut s4, &raw4);
+        assert_eq!(s4.dictation_cleanup_cli_provider, "copilot_cli");
+
+        let mut s5 = AppSettings::default();
+        s5.dictation_cleanup_cli = true;
+        s5.dictation_cleanup_cli_provider = String::new();
+        let raw5 = serde_json::to_value(&s5).unwrap();
+        apply_settings_migrations(&mut s5, &raw5);
+        assert_eq!(s5.dictation_cleanup_cli_provider, "");
     }
 }

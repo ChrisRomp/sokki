@@ -232,11 +232,12 @@ sokki workflow new "Nach jedem Meeting meine offenen Aufgaben in eine CSV schrei
 sokki workflow waiting [--json]
 ```
 
-- `new [--agent claude|codex] TEXT`: the person's Claude Code or Codex writes
-  the workflow as a hook into hooks.toml, switched off, and tests it
-  (HOOKS.md, "Neuer Workflow"). Switch it on in Sokki › Workflows.
+- `new [--agent claude|codex|copilot] TEXT`: the person's Claude Code, Codex or
+  GitHub Copilot CLI writes the workflow as a hook into hooks.toml, switched off,
+  and validates its configuration (HOOKS.md, "Neuer Workflow"). Run
+  `sokki hooks test NAME` before switching it on in Sokki › Workflows.
 - `waiting`: what "Aufgaben abarbeiten lassen" prepared and waits for approval.
-- `tasks [--agent claude|codex]`: run by the `sokki-tasks` hook with a
+- `tasks [--agent claude|codex|copilot]`: run by the `sokki-tasks` hook with a
   `meeting.note_ready` event on stdin; not for typing by hand.
 
 Its prompt and its agent's flags are the person's (Workflows › the gear on
@@ -249,6 +250,7 @@ sokki prompt set tasks < mine.md # replace it; Sokki notes who and when
 sokki prompt reset tasks         # back to Sokki's
 sokki config meetings.tasks_flags_claude '--permission-mode dontAsk --tools Read,Write'
 sokki config meetings.tasks_flags_codex ""   # "" = Sokki's flags
+sokki config meetings.tasks_flags_copilot "" # "" = Sokki's flags
 ```
 
 The template takes `{{ich}} {{titel}} {{zeit}} {{teilnehmer}} {{aufgaben}}

@@ -717,7 +717,7 @@ pub const TASKS_PROMPT: OwnPrompt = OwnPrompt {
             }
         };
         format!(
-            "{}\n\n[Sokki fills in the variables: {}. Then it adds the answer format, as the system prompt:]\n\n{}\n\n[In the meeting's folder, with the person's own subscription:]\nclaude -p{} {} < prompt\ncodex exec{} {} - < prompt",
+            "{}\n\n[Sokki fills in the variables: {}. Then it adds the answer format, as the system prompt:]\n\n{}\n\n[In the meeting's folder, with the person's own subscription:]\nclaude -p{} {} < prompt\ncodex exec{} {} - < prompt\ncopilot (SDK: copilot --server --stdio{}) [Sokki policy: {}]",
             text.trim_end(),
             tasks::VARIABLES
                 .iter()
@@ -729,6 +729,8 @@ pub const TASKS_PROMPT: OwnPrompt = OwnPrompt {
             flags(meeting_core::cli_llm::CliKind::Claude, "tasks_flags_claude"),
             model(meeting_core::cli_llm::CliKind::Codex),
             flags(meeting_core::cli_llm::CliKind::Codex, "tasks_flags_codex"),
+            model(meeting_core::cli_llm::CliKind::Copilot),
+            flags(meeting_core::cli_llm::CliKind::Copilot, "tasks_flags_copilot"),
         )
     },
 };
@@ -959,6 +961,7 @@ pub fn tasks_setup(kind: meeting_core::cli_llm::CliKind) -> (String, String) {
     };
     let key = match kind {
         meeting_core::cli_llm::CliKind::Codex => "tasks_flags_codex",
+        meeting_core::cli_llm::CliKind::Copilot => "tasks_flags_copilot",
         _ => "tasks_flags_claude",
     };
     let flags = s["meetings"][key].as_str().unwrap_or("").to_string();

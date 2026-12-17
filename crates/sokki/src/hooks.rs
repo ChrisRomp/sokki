@@ -70,7 +70,7 @@ A local model, nothing leaves the Mac:
 
 Sokki's own workflow "Aufgaben abarbeiten lassen" is the hook sokki-tasks; switch it in the app.
 Its prompt: sokki prompt get tasks [--full] · sokki prompt set tasks < FILE · sokki prompt reset tasks
-Its agent's flags: sokki config meetings.tasks_flags_claude (or _codex) "FLAGS" ("" = Sokki's)
+Its agent's flags: sokki config meetings.tasks_flags_claude (or _codex, _copilot) "FLAGS" ("" = Sokki's)
 
 Before switching a new hook on: sokki hooks test NAME. Afterwards: sokki hooks log NAME.
 "#;

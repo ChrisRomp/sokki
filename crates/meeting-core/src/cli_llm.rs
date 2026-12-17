@@ -167,7 +167,7 @@ pub struct CliRequest<'a> {
 /// What a CLI may do in agent mode: read and write files in `dir` (its
 /// working folder) and run the commands in `commands`, nothing else. No
 /// web, no MCP servers, none of the person's settings, hooks or skills.
-/// Claude Code and Codex only; OpenCode refuses agent mode.
+/// Claude Code, Codex, and GitHub Copilot; OpenCode refuses agent mode.
 #[derive(Debug, Clone, Copy)]
 pub struct Agent<'a> {
     pub dir: &'a Path,
@@ -178,20 +178,22 @@ pub struct Agent<'a> {
     /// The person's own flags for what the agent may do, in place of
     /// Sokki's ([`default_agent_flags`]): Claude Code's `--tools`,
     /// `--permission-mode` and `--allowedTools`, Codex's `--sandbox` and
-    /// `-c` lines. `None`: Sokki's, from `dir` and `commands`. Everything
-    /// else on the command line (output format, schema, no MCP servers, no
-    /// hooks) stays Sokki's, so the answer can still be read.
+    /// `-c` lines, or GitHub Copilot's `--allow-tools` / `--workspace-only` /
+    /// `--allow-commands` policy flags. `None`: Sokki's, from `dir` and
+    /// `commands`. Everything else on the command line (output format, schema,
+    /// no MCP servers, no hooks) stays Sokki's, so the answer can still be read.
     pub flags: Option<&'a [String]>,
 }
 
 /// Sokki's flags for agent mode, as the Workflows page shows them and the
-/// person may change them (`meetings.tasks_flags_claude`/`_codex`). Paths
-/// are relative: the agent runs in the meeting's folder, and Claude Code
+/// person may change them (`meetings.tasks_flags_claude`/`_codex`/`_copilot`).
+/// Paths are relative: the agent runs in the meeting's folder, and Claude Code
 /// reads `./**` from there (checked 6 Dec 2026 with Claude Code: a read and
 /// a write outside the folder are refused).
 pub fn default_agent_flags(kind: CliKind, commands: &[&str]) -> String {
     match kind {
         CliKind::Codex => "--sandbox workspace-write -c 'web_search=\"disabled\"'".into(),
+        CliKind::Copilot => sokki_copilot::default_agent_flags(commands),
         _ => {
             let mut allowed = vec!["Read(./**)".to_string(), "Edit(./**)".to_string()];
             for c in commands {
@@ -1179,14 +1181,10 @@ fn run_as(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
 /// Runs one GitHub Copilot request via `sokki-copilot` (official Copilot SDK
 /// over stdio JSON-RPC) and maps its outcome into `CliAnswer` / `CliError`.
 fn run_copilot(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
-    if req.agent.is_some() {
-        return Err(err(
-            req.kind,
-            CliFailure::Failed,
-            "GitHub Copilot can't run workflows yet; use Claude Code or Codex",
-        ));
+    let mut env_path = child_path(req.binary);
+    if let Some(first) = req.agent.and_then(|a| a.path_first) {
+        env_path = join_path(&[first.to_string_lossy().into_owned(), env_path]);
     }
-    let env_path = child_path(req.binary);
     let sdk_req = sokki_copilot::Request {
         binary: req.binary,
         model: req.model,
@@ -1197,7 +1195,19 @@ fn run_copilot(req: &CliRequest, account: Option<&Path>) -> Result<CliAnswer> {
         background: req.background,
         env_path: Some(&env_path),
     };
-    match sokki_copilot::run(&sdk_req) {
+    let result = match req.agent {
+        Some(agent) => {
+            let opts = sokki_copilot::AgentOptions {
+                dir: agent.dir,
+                commands: agent.commands,
+                path_first: agent.path_first,
+                flags: agent.flags,
+            };
+            sokki_copilot::run_agent(&sdk_req, &opts)
+        }
+        None => sokki_copilot::run(&sdk_req),
+    };
+    match result {
         Ok(ans) => {
             clear_account_limit(req.binary, account);
             Ok(CliAnswer {
@@ -1534,6 +1544,127 @@ impl Drop for Waiting {
                 .name("cli-stop".into())
                 .spawn(move || stop(&mut child));
         }
+    }
+}
+
+/// A warm GitHub Copilot CLI server kept ready across dictation cleanup and
+/// writing-mode turns, with each turn running in a fresh isolated SDK session
+/// (no cross-turn context bleed, concurrent turns supported, idle auto-reaped).
+pub struct WarmCopilot {
+    binary: PathBuf,
+    model: String,
+    client: sokki_copilot::WarmClient,
+}
+
+impl WarmCopilot {
+    /// Creates a warm Copilot handle for `binary` and `model` (empty = Copilot
+    /// auto/default). Does not spawn the subprocess until [`prime`](Self::prime)
+    /// or [`ask`](Self::ask) is called.
+    pub fn new(binary: PathBuf, model: String) -> Self {
+        let model = model.trim().to_string();
+        let env_path = child_path(&binary);
+        let client = sokki_copilot::WarmClient::new(
+            binary.clone(),
+            model.clone(),
+            Some(env_path),
+            sokki_copilot::DEFAULT_IDLE_TTL,
+        );
+        Self {
+            binary,
+            model,
+            client,
+        }
+    }
+
+    /// Creates a permanently closed warm Copilot handle that never spawns a
+    /// subprocess. Used when the owning pool has already entered synchronous
+    /// exit teardown.
+    pub fn new_closed(binary: PathBuf, model: String) -> Self {
+        let model = model.trim().to_string();
+        let client = sokki_copilot::WarmClient::new_closed(binary.clone(), model.clone());
+        Self {
+            binary,
+            model,
+            client,
+        }
+    }
+
+    /// Starts the Copilot server in the background if it is not already warm
+    /// and the account is not currently held at a usage limit.
+    pub fn prime(&self) {
+        if !self.binary.is_file() {
+            return;
+        }
+        if writing_account(CliKind::Copilot, &self.binary).is_none() {
+            return;
+        }
+        self.client.prime();
+    }
+
+    /// Sends one plain-text turn (`system` + `prompt`) on a fresh isolated
+    /// session inside the warm server, mapping errors and tracking usage limits
+    /// identically to [`run`].
+    pub fn ask(&self, system: &str, prompt: &str, timeout: Duration) -> Result<CliAnswer> {
+        if !self.binary.is_file() {
+            return Err(err(
+                CliKind::Copilot,
+                CliFailure::Missing,
+                self.binary.display().to_string(),
+            ));
+        }
+        let Some(account) = writing_account(CliKind::Copilot, &self.binary) else {
+            return Err(anyhow!(CliError {
+                kind: CliKind::Copilot,
+                failure: CliFailure::Limit,
+                detail: "not asked while its usage limit holds".into(),
+                resets_at: limited_until(CliKind::Copilot, &self.binary),
+                held: true,
+            }));
+        };
+        match self.client.ask(system, prompt, timeout) {
+            Ok(ans) => Ok(CliAnswer {
+                text: ans.text,
+                model: if ans.model.is_empty() {
+                    self.model.clone()
+                } else {
+                    ans.model
+                },
+                elapsed: ans.elapsed,
+            }),
+            Err(ce) => Err(anyhow!(map_copilot_error(
+                &self.binary,
+                account.as_deref(),
+                ce,
+            ))),
+        }
+    }
+
+    /// Stops the warm subprocess if it is running.
+    pub fn close(&self) {
+        self.client.close();
+    }
+
+    /// Exit-specific synchronous teardown: cancels in-flight startup, boundedly
+    /// drains active requests up to `drain`, and waits until every live child
+    /// process tree and scratch directory has been cleaned up.
+    pub fn force_close(&self, drain: Duration) {
+        self.client.force_close(drain);
+    }
+
+    /// Returns `true` if this handle has not finished shutting down every
+    /// subprocess it spawned.
+    pub fn has_live_process(&self) -> bool {
+        self.client.has_live_process()
+    }
+
+    /// Binary path this warm client targets.
+    pub fn binary(&self) -> &Path {
+        &self.binary
+    }
+
+    /// Model configured on this warm client.
+    pub fn model(&self) -> &str {
+        &self.model
     }
 }
 
@@ -2217,7 +2348,15 @@ mod tests {
         assert_eq!(c.failure, CliFailure::Missing);
         assert_eq!(c.kind, CliKind::Copilot);
 
-        // Agent mode is rejected cleanly in PR 1.
+        // Default Copilot agent flags round-trip through split_flags and carry safety defaults.
+        let copilot_flags = default_agent_flags(CliKind::Copilot, &["sokki search", "sokki get"]);
+        assert!(copilot_flags.contains("--workspace-only"));
+        assert!(copilot_flags.contains("--deny-urls"));
+        assert!(copilot_flags.contains("sokki search,sokki get"));
+        assert!(split_flags(&copilot_flags).is_ok());
+
+        // Agent mode rejects invalid custom flags cleanly before spawning.
+        let bad_flags = vec!["--unknown-flag".to_string()];
         let agent_err = run_copilot(
             &CliRequest {
                 kind: CliKind::Copilot,
@@ -2232,7 +2371,7 @@ mod tests {
                     dir: Path::new("/tmp"),
                     commands: &[],
                     path_first: None,
-                    flags: None,
+                    flags: Some(&bad_flags),
                 }),
             },
             None,
@@ -2243,8 +2382,19 @@ mod tests {
             CliFailure::Failed
         );
 
-        // Limit mapping registers cooldown in LIMITS.
-        let bin = Path::new("/test/register/copilot-limit");
+        // WarmCopilot reports Missing on nonexistent binary and honors LIMITS holds.
+        let missing_warm = WarmCopilot::new(PathBuf::from("/nonexistent/copilot-warm"), "".into());
+        let warm_err = missing_warm
+            .ask("s", "p", Duration::from_secs(5))
+            .unwrap_err();
+        assert_eq!(
+            warm_err.downcast_ref::<CliError>().unwrap().failure,
+            CliFailure::Missing
+        );
+
+        // Limit mapping registers cooldown in LIMITS, honored by WarmCopilot too.
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.as_path();
         let now = now_secs();
         let ce = map_copilot_error(
             bin,
@@ -2258,8 +2408,111 @@ mod tests {
         assert_eq!(ce.failure, CliFailure::Limit);
         assert_eq!(ce.resets_at, Some(now + 1800));
         assert_eq!(limited_until(CliKind::Copilot, bin), Some(now + 1800));
+        let limited_warm = WarmCopilot::new(bin.to_path_buf(), "".into());
+        let held_err = limited_warm
+            .ask("s", "p", Duration::from_secs(5))
+            .unwrap_err();
+        let held_cli = held_err.downcast_ref::<CliError>().unwrap();
+        assert_eq!(held_cli.failure, CliFailure::Limit);
+        assert!(held_cli.held);
         assert!(clear_limit(bin));
         assert_eq!(limited_until(CliKind::Copilot, bin), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warm_copilot_ok_does_not_clear_concurrent_cooldown() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-warm-copilot-cooldown-race-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entered = dir.join("entered");
+        let release = dir.join("release");
+        let bin = dir.join("mock-copilot-race");
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": 4}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": 4, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        open({entered:?}, "w").close()
+        while not os.path.exists({release:?}):
+            time.sleep(0.02)
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"aborted": False, "messageId": "m-1", "response": {{"id": "e1", "timestamp": "2026-12-16T00:00:00Z", "type": "assistant.message", "data": {{"messageId": "m-1", "content": "ok-reply", "model": "gpt-5.4"}}}}}}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            entered = entered.to_string_lossy().as_ref(),
+            release = release.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        clear_limit(&bin);
+        let warm = std::sync::Arc::new(WarmCopilot::new(bin.clone(), String::new()));
+        let warm_bg = std::sync::Arc::clone(&warm);
+        let t = std::thread::spawn(move || warm_bg.ask("sys", "turn", Duration::from_secs(10)));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !entered.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(entered.exists(), "in-flight ask did not reach server");
+
+        // Another concurrent turn records a rate limit while `t` is still in flight.
+        let future = now_secs() + 300;
+        let account = writing_account(CliKind::Copilot, &bin).unwrap();
+        let until = note_limit(&bin, account.as_deref(), Some(future));
+        assert_eq!(limited_until(CliKind::Copilot, &bin), Some(until));
+
+        // Release `t` so it completes with Ok: the cooldown must still hold!
+        std::fs::write(&release, "go").unwrap();
+        let ans = t.join().unwrap().expect("in-flight ask ok");
+        assert_eq!(ans.text, "ok-reply");
+        assert_eq!(
+            limited_until(CliKind::Copilot, &bin),
+            Some(until),
+            "completing an in-flight WarmCopilot::ask must not clear a concurrent cooldown"
+        );
+
+        warm.close();
+        clear_limit(&bin);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

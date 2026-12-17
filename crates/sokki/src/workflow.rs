@@ -16,13 +16,15 @@ const HELP: &str = "\
 sokki workflow: workflows Sokki runs itself (the Workflows page).
 
 Usage:
-  sokki workflow tasks [--agent claude|codex]   Read a meeting.note_ready event on stdin and let the
+  sokki workflow tasks [--agent claude|codex|copilot]
+                                                Read a meeting.note_ready event on stdin and let the
                                                 agent prepare the person's own tasks (run by the
                                                 sokki-tasks hook; SOKKI_HOOK_TEST=1 changes nothing)
   sokki workflow waiting [--json]               What waits for approval
-  sokki workflow new [--agent claude|codex] TEXT
+  sokki workflow new [--agent claude|codex|copilot] TEXT
                                                 Describe a workflow; the agent writes it into
-                                                hooks.toml (switched off) and tests it
+                                                hooks.toml (switched off) and validates it;
+                                                run sokki hooks test NAME before enabling it
 ";
 
 fn value<'a>(args: &'a [&str], flag: &str) -> Option<&'a str> {
@@ -153,7 +155,8 @@ fn agent_kind(args: &[&str]) -> Result<CliKind> {
     match value(args, "--agent").unwrap_or("claude") {
         "claude" => Ok(CliKind::Claude),
         "codex" => Ok(CliKind::Codex),
-        other => bail!("--agent {other:?}: claude or codex"),
+        "copilot" => Ok(CliKind::Copilot),
+        other => bail!("--agent {other:?}: claude, codex, or copilot"),
     }
 }
 

@@ -57,30 +57,80 @@ static ENGINE: Lazy<Arc<Engine>> = Lazy::new(|| Engine::new(CLEANUP_MODEL, IDLE)
 /// Claude's model for the dictation cleanup when the setting names none.
 pub const DEFAULT_CLI_MODEL: &str = "sonnet";
 
-/// Claude Code for this dictation's cleanup, when the person turned it on
-/// and Sokki finds the CLI; `None`: the built-in model.
+fn cli_path_hint<'a>(
+    settings: &'a crate::settings::AppSettings,
+    kind: meeting_core::cli_llm::CliKind,
+) -> &'a str {
+    llm::cli_path_hint(
+        kind,
+        &settings.meetings.llm_provider,
+        &settings.meetings.cli_path,
+    )
+}
+
+fn resolve_cleanup_cli_kind(
+    settings: &crate::settings::AppSettings,
+) -> Option<(meeting_core::cli_llm::CliKind, std::path::PathBuf)> {
+    use meeting_core::cli_llm::CliKind;
+    let find = |kind: CliKind| {
+        llm::find_cli(kind, cli_path_hint(settings, kind)).map(|binary| (kind, binary))
+    };
+    match settings.dictation_cleanup_cli_provider.trim() {
+        "claude_cli" => find(CliKind::Claude),
+        "copilot_cli" => find(CliKind::Copilot),
+        _ => {
+            if llm::cli_kind(&settings.meetings.llm_provider) == Some(CliKind::Copilot) {
+                if let Some(found) = find(CliKind::Copilot) {
+                    return Some(found);
+                }
+            }
+            find(CliKind::Claude).or_else(|| find(CliKind::Copilot))
+        }
+    }
+}
+
+/// Signed-in CLI (Claude Code or GitHub Copilot) for this dictation's cleanup,
+/// when the person turned it on and Sokki finds the CLI; `None`: the built-in
+/// model.
 fn cleanup_cli(settings: &crate::settings::AppSettings) -> Option<CliCleanup> {
+    use meeting_core::cli_llm::CliKind;
     if !settings.dictation_cleanup_cli {
         return None;
     }
-    let binary = llm::find_cli(
-        meeting_core::cli_llm::CliKind::Claude,
-        &settings.meetings.cli_path,
-    );
-    let Some(binary) = binary else {
-        warn!("Dictation cleanup: Claude Code is on, but Sokki doesn't find it; the built-in model cleans");
+    let Some((kind, binary)) = resolve_cleanup_cli_kind(settings) else {
+        warn!("Dictation cleanup: CLI cleanup is on, but Sokki doesn't find Claude Code or GitHub Copilot; the built-in model cleans");
         return None;
     };
-    // Its other logins too, so a used-up subscription hands over.
-    llm::sync_claude_dirs(&llm::LlmSettings {
-        claude_config_dirs: settings.meetings.cli_claude_config_dirs.clone(),
-        ..Default::default()
-    });
-    let model = match settings.dictation_cleanup_cli_model.trim() {
-        "" => DEFAULT_CLI_MODEL.to_string(),
-        m => m.to_string(),
+    let raw_model = settings.dictation_cleanup_cli_model.trim();
+    let model = match kind {
+        CliKind::Claude => {
+            // Its other logins too, so a used-up subscription hands over.
+            llm::sync_claude_dirs(&llm::LlmSettings {
+                claude_config_dirs: settings.meetings.cli_claude_config_dirs.clone(),
+                ..Default::default()
+            });
+            match raw_model.to_ascii_lowercase().as_str() {
+                "sonnet" | "haiku" | "opus" => raw_model.to_ascii_lowercase(),
+                _ => DEFAULT_CLI_MODEL.to_string(),
+            }
+        }
+        CliKind::Copilot => {
+            if matches!(
+                raw_model.to_ascii_lowercase().as_str(),
+                "" | "sonnet" | "haiku" | "opus"
+            ) {
+                String::new()
+            } else {
+                raw_model.to_string()
+            }
+        }
+        _ => String::new(),
     };
-    Some(CliCleanup { binary, model })
+    Some(CliCleanup {
+        kind,
+        binary,
+        model,
+    })
 }
 
 struct Current {
@@ -187,8 +237,9 @@ pub fn ask_for_writing(system: &str, user: &str, wait: Duration) -> anyhow::Resu
     ENGINE.ask("writing mode", system, user, wait)
 }
 
-/// Claude Code for writing mode when `writing_beta_claude` is on, with the
-/// dictation cleanup's Claude model.
+/// Signed-in CLI (Claude Code or GitHub Copilot) for writing mode when
+/// `writing_beta_claude` is on, using the dictation cleanup's CLI provider and
+/// model.
 pub fn writing_cli(settings: &crate::settings::AppSettings) -> Option<CliCleanup> {
     if !settings.writing_beta_claude {
         return None;
@@ -196,6 +247,41 @@ pub fn writing_cli(settings: &crate::settings::AppSettings) -> Option<CliCleanup
     let mut s = settings.clone();
     s.dictation_cleanup_cli = true;
     cleanup_cli(&s)
+}
+
+/// Primes the warm GitHub Copilot server in the background when Writing Mode
+/// uses Copilot (no-op for Claude Code).
+pub fn warm_cli_for_writing(cli: &CliCleanup) {
+    if cli.kind == meeting_core::cli_llm::CliKind::Copilot {
+        let _ = ENGINE.warm_copilot(&cli.binary, &cli.model);
+    }
+}
+
+/// One answer from the configured CLI (warm Copilot server or Claude Code) for
+/// Writing Mode.
+pub fn ask_cli_for_writing(
+    cli: &CliCleanup,
+    system: &str,
+    user: &str,
+    timeout: Duration,
+) -> anyhow::Result<String> {
+    if cli.kind == meeting_core::cli_llm::CliKind::Copilot {
+        return ENGINE
+            .ask_copilot(&cli.binary, &cli.model, system, user, timeout)
+            .map(|a| a.text);
+    }
+    let req = meeting_core::cli_llm::CliRequest {
+        kind: cli.kind,
+        binary: &cli.binary,
+        model: &cli.model,
+        system,
+        prompt: user,
+        schema: None,
+        timeout,
+        background: false,
+        agent: None,
+    };
+    meeting_core::cli_llm::run(&req).map(|a| a.text)
 }
 
 /// A dictation starts: begins its cleanup, if it is on.
@@ -223,7 +309,15 @@ pub fn begin(app: &AppHandle) {
         None => live,
     };
     if let Some(c) = &cli {
-        info!("Dictation cleanup with Claude Code ({})", c.model);
+        info!(
+            "Dictation cleanup with {} ({})",
+            c.kind.label(),
+            if c.model.is_empty() {
+                "default"
+            } else {
+                c.model.as_str()
+            }
+        );
     }
     let session = ENGINE.begin_cli(live, "a dictation started", cli, redraw);
     // So the focused field is readable at the stop, for the instant paste.
@@ -554,6 +648,15 @@ pub fn stop_model() {
     ENGINE.stop();
 }
 
+/// Synchronously tears down active dictation cleanup sessions and any warm
+/// GitHub Copilot server before the app exits (`quit::finish` skips
+/// destructors via `libc::_exit`).
+pub fn shutdown_on_exit() {
+    let _ = current().take();
+    ENGINE.stop_copilot_sync();
+    ENGINE.stop();
+}
+
 /// What Settings shows about the cleanup model.
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct CleanupModel {
@@ -625,7 +728,8 @@ pub fn change_dictation_cleanup_setting(app: AppHandle, enabled: bool) -> Result
     Ok(())
 }
 
-/// Claude Code cleans dictations instead of the built-in model (or not).
+/// Signed-in CLI (Claude Code or GitHub Copilot) cleans dictations instead of
+/// the built-in model (or not).
 #[tauri::command]
 #[specta::specta]
 pub fn change_dictation_cleanup_cli_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
@@ -634,27 +738,71 @@ pub fn change_dictation_cleanup_cli_setting(app: AppHandle, enabled: bool) -> Re
     crate::settings::write_settings(&app, settings);
     crate::overlay::set_tall_live(active(&app));
     if enabled {
-        // The built-in model's memory is free until Claude Code fails.
+        // The built-in model's memory is free until the CLI fails.
         stop_model();
+    } else {
+        ENGINE.stop_copilot();
     }
     Ok(())
 }
 
-/// Claude's model for the dictation cleanup: "sonnet" or "haiku" ("" for
-/// [`DEFAULT_CLI_MODEL`]).
+/// Which signed-in CLI cleans dictations: `"claude_cli"`, `"copilot_cli"`, or
+/// `""` (auto).
+#[tauri::command]
+#[specta::specta]
+pub fn change_dictation_cleanup_cli_provider_setting(
+    app: AppHandle,
+    provider: String,
+) -> Result<(), String> {
+    let provider = provider.trim().to_ascii_lowercase();
+    if !matches!(provider.as_str(), "" | "claude_cli" | "copilot_cli") {
+        return Err(format!("unknown provider: {provider}"));
+    }
+    let mut settings = get_settings(&app);
+    let switching_from_copilot = settings.dictation_cleanup_cli_provider != provider;
+    settings.dictation_cleanup_cli_provider = provider;
+    crate::settings::write_settings(&app, settings);
+    if switching_from_copilot {
+        ENGINE.stop_copilot();
+    }
+    Ok(())
+}
+
+/// Model for CLI dictation cleanup: for Claude `"sonnet"`, `"haiku"`, `"opus"`
+/// (`""` for [`DEFAULT_CLI_MODEL`]); for GitHub Copilot any model ID (`""` for
+/// Copilot's default).
 #[tauri::command]
 #[specta::specta]
 pub fn change_dictation_cleanup_cli_model_setting(
     app: AppHandle,
     model: String,
 ) -> Result<(), String> {
-    let model = model.trim().to_lowercase();
-    if !matches!(model.as_str(), "" | "sonnet" | "haiku" | "opus") {
-        return Err(format!("unknown model: {model}"));
-    }
     let mut settings = get_settings(&app);
+    let is_copilot = match settings.dictation_cleanup_cli_provider.trim() {
+        "copilot_cli" => true,
+        "claude_cli" => false,
+        _ => resolve_cleanup_cli_kind(&settings)
+            .is_some_and(|(k, _)| k == meeting_core::cli_llm::CliKind::Copilot),
+    };
+    let model = if is_copilot {
+        let trimmed = model.trim().to_string();
+        if trimmed.len() > 128 || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("invalid model: {trimmed}"));
+        }
+        trimmed
+    } else {
+        let lower = model.trim().to_lowercase();
+        if !matches!(lower.as_str(), "" | "sonnet" | "haiku" | "opus") {
+            return Err(format!("unknown model: {lower}"));
+        }
+        lower
+    };
+    let changed = settings.dictation_cleanup_cli_model != model;
     settings.dictation_cleanup_cli_model = model;
     crate::settings::write_settings(&app, settings);
+    if is_copilot && changed {
+        ENGINE.stop_copilot();
+    }
     Ok(())
 }
 
@@ -677,5 +825,134 @@ mod tests {
     #[test]
     fn otherwise_it_runs() {
         assert_eq!(blocked(false, false, false), None);
+    }
+
+    #[test]
+    fn cli_path_hint_does_not_cross_providers() {
+        use super::cli_path_hint;
+        use crate::settings::AppSettings;
+        use meeting_core::cli_llm::CliKind;
+
+        let mut s = AppSettings::default();
+        s.meetings.llm_provider = "copilot_cli".into();
+        s.meetings.cli_path = "/opt/homebrew/bin/copilot".into();
+        assert_eq!(
+            cli_path_hint(&s, CliKind::Copilot),
+            "/opt/homebrew/bin/copilot"
+        );
+        assert_eq!(cli_path_hint(&s, CliKind::Claude), "");
+
+        s.meetings.llm_provider = "claude_cli".into();
+        s.meetings.cli_path = "/opt/homebrew/bin/claude".into();
+        assert_eq!(
+            cli_path_hint(&s, CliKind::Claude),
+            "/opt/homebrew/bin/claude"
+        );
+        assert_eq!(cli_path_hint(&s, CliKind::Copilot), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_mode_copilot_reuses_warm_server_and_surfaces_auth_and_limit_errors() {
+        use super::{ask_cli_for_writing, warm_cli_for_writing, writing_cli, ENGINE};
+        use crate::settings::AppSettings;
+        use meeting_core::cli_llm::{clear_limit, CliError, CliFailure, CliKind};
+        use sokki_engine::cleanup::CliCleanup;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-tauri-writing-copilot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/fake-llm-cli");
+        let bin = dir.join("copilot");
+        std::fs::copy(&fake_src, &bin).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mode_file = dir.join("fake-cli-mode");
+        let log_file = dir.join("calls.log");
+        std::fs::write(&mode_file, "ok").unwrap();
+        clear_limit(&bin);
+
+        // 1. writing_cli() resolves Copilot with configured binary/model when enabled,
+        //    and returns None when writing_beta_claude is disabled.
+        let mut s = AppSettings::default();
+        s.writing_beta_claude = false;
+        s.dictation_cleanup_cli_provider = "copilot_cli".into();
+        s.dictation_cleanup_cli_model = "gpt-5.4".into();
+        s.meetings.llm_provider = "copilot_cli".into();
+        s.meetings.cli_path = bin.to_string_lossy().into_owned();
+        assert!(writing_cli(&s).is_none());
+
+        s.writing_beta_claude = true;
+        let resolved = writing_cli(&s).expect("writing_cli should resolve Copilot");
+        assert_eq!(resolved.kind, CliKind::Copilot);
+        assert_eq!(resolved.binary, bin);
+        assert_eq!(resolved.model, "gpt-5.4");
+
+        // 2. Warm server is shared across multiple Writing Mode turns with zero context bleed.
+        let sys = "You write a message for the person at this computer.";
+        warm_cli_for_writing(&resolved);
+        let r1 = ask_cli_for_writing(
+            &resolved,
+            sys,
+            "first draft instruction",
+            Duration::from_secs(15),
+        )
+        .expect("first writing turn");
+        assert_eq!(r1, "[draft] first draft instruction");
+        let r2 = ask_cli_for_writing(
+            &resolved,
+            sys,
+            "second unrelated reply",
+            Duration::from_secs(15),
+        )
+        .expect("second writing turn");
+        assert_eq!(r2, "[draft] second unrelated reply");
+        assert!(
+            !r2.contains("first draft"),
+            "second turn must not bleed context from first: {r2}"
+        );
+        ENGINE.stop_copilot();
+
+        let log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        let spawns = log.lines().filter(|l| l.contains("--server")).count();
+        assert_eq!(
+            spawns, 1,
+            "expected exactly 1 warm Copilot spawn across writing turns, log:\n{log}"
+        );
+
+        // 3. LoggedOut surfaces as CliFailure::LoggedOut.
+        std::fs::write(&mode_file, "logged_out").unwrap();
+        let cli_out = CliCleanup {
+            kind: CliKind::Copilot,
+            binary: bin.clone(),
+            model: "gpt-5.4".into(),
+        };
+        let err = ask_cli_for_writing(&cli_out, sys, "hello", Duration::from_secs(15))
+            .expect_err("logged_out must fail");
+        let cli_err = err
+            .downcast_ref::<CliError>()
+            .expect("expected CliError for logged_out");
+        assert_eq!(cli_err.kind, CliKind::Copilot);
+        assert_eq!(cli_err.failure, CliFailure::LoggedOut);
+        ENGINE.stop_copilot();
+
+        // 4. Limit surfaces as CliFailure::Limit.
+        std::fs::write(&mode_file, "limit").unwrap();
+        let err = ask_cli_for_writing(&cli_out, sys, "hello", Duration::from_secs(15))
+            .expect_err("limit must fail");
+        let cli_err = err
+            .downcast_ref::<CliError>()
+            .expect("expected CliError for limit");
+        assert_eq!(cli_err.kind, CliKind::Copilot);
+        assert_eq!(cli_err.failure, CliFailure::Limit);
+
+        ENGINE.stop_copilot();
+        clear_limit(&bin);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

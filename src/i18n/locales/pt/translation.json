@@ -1709,6 +1709,13 @@
       "cleanupClaude": "Clean up with Claude",
       "cleanupClaudeDescription": "Through your Claude Code: more accurate than on this Mac, and done in time even when the Mac is busy. Your dictations' text goes to Anthropic for this, under your Claude account. Offline or when your plan's limit is reached, this Mac cleans up.",
       "cleanupClaudeDescriptionNone": "Through your Claude Code. Your dictations' text goes to Anthropic for this, under your Claude account. Offline or when your plan's limit is reached, Sokki pastes what you said as it is.",
+      "cleanupCopilot": "Clean up with GitHub Copilot",
+      "cleanupCopilotDescription": "Through your GitHub Copilot CLI: more accurate than on this Mac, and done in time even when the Mac is busy. Your dictations' text goes to GitHub for this, under your GitHub account. Offline or when your plan's limit is reached, this Mac cleans up.",
+      "cleanupCopilotDescriptionNone": "Through your GitHub Copilot CLI. Your dictations' text goes to GitHub for this, under your GitHub account. Offline or when your plan's limit is reached, Sokki pastes what you said as it is.",
+      "cleanupCliProvider": "CLI for dictation cleanup",
+      "cleanupCliUnavailableOption": "{{provider}} (not installed)",
+      "cleanupCliUnavailableDescription": "{{provider}} is not installed on this Mac, so this Mac cleans up instead. Switch to another CLI or turn this off.",
+      "cleanupCliUnavailableDescriptionNone": "{{provider}} is not installed on this Mac, so Sokki pastes what you said as it is. Switch to another CLI or turn this off.",
       "nav": {
         "general": "Geral",
         "data": "Dados e partilha",
@@ -2317,7 +2324,9 @@
     "hookFile": "As it stands in {{file}}",
     "lastRun": "last: {{when}}",
     "log": "Log",
-    "reviewOnTasks": "Review {{count}} › Tasks"
+    "reviewOnTasks": "Review {{count}} › Tasks",
+    "copilotPolicyHead": "copilot --server --stdio — Sokki SDK policy:",
+    "copilotPolicyHeadModel": "copilot --server --stdio (model: {{model}}) — Sokki SDK policy:"
   },
   "notesSpace": {
     "back": "Sokki",

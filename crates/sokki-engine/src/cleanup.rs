@@ -903,10 +903,11 @@ impl Model for Chat {
     }
 }
 
-/// Claude Code as the cleanup model: the CLI binary and its model alias
-/// ("sonnet", "haiku"; empty: Claude Code's default).
+/// A signed-in CLI (`claude` or `copilot`) as the cleanup model: the kind,
+/// CLI binary, and model alias/ID (empty: the CLI's default).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliCleanup {
+    pub kind: CliKind,
     pub binary: PathBuf,
     pub model: String,
 }
@@ -1038,10 +1039,64 @@ impl Model for Claude {
     }
 }
 
-/// A step's model: the built-in one's server, or Claude Code.
+/// GitHub Copilot behind [`Model`]: shares a warm `copilot --server --stdio`
+/// process ([`cli_llm::WarmCopilot`]) across steps and across dictations.
+pub struct Copilot {
+    warm: Arc<cli_llm::WarmCopilot>,
+}
+
+impl Copilot {
+    pub fn new(warm: Arc<cli_llm::WarmCopilot>) -> Self {
+        Self { warm }
+    }
+}
+
+impl Model for Copilot {
+    fn clean(&self, system: &str, user: &str) -> Result<String> {
+        let answer = self.warm.ask(system, user, CLI_STEP_TIMEOUT)?;
+        log::info!(
+            "Dictation cleanup step: {:.2} s with {} (GitHub Copilot)",
+            answer.elapsed.as_secs_f64(),
+            if answer.model.is_empty() {
+                "its default model"
+            } else {
+                answer.model.as_str()
+            },
+        );
+        let text = answer.text.trim().to_string();
+        if text.is_empty() {
+            bail!("GitHub Copilot wrote nothing");
+        }
+        Ok(text)
+    }
+
+    fn parallel(&self) -> bool {
+        true
+    }
+
+    fn clean_many(&self, system: &str, users: &[String]) -> Vec<Result<String>> {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = users
+                .iter()
+                .map(|u| scope.spawn(move || self.clean(system, u)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!("a GitHub Copilot request panicked"))
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+/// A step's model: the built-in one's server, Claude Code, or GitHub Copilot.
 enum StepModel {
     Local(Chat),
     Claude(Claude),
+    Copilot(Copilot),
 }
 
 impl StepModel {
@@ -1049,8 +1104,29 @@ impl StepModel {
         match self {
             StepModel::Local(m) => m,
             StepModel::Claude(m) => m,
+            StepModel::Copilot(m) => m,
         }
     }
+
+    fn cli_label(&self) -> Option<&'static str> {
+        match self {
+            StepModel::Local(_) => None,
+            StepModel::Claude(_) => Some("Claude Code"),
+            StepModel::Copilot(_) => Some("GitHub Copilot"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct CopilotPool {
+    current: Option<(PathBuf, String, Arc<cli_llm::WarmCopilot>)>,
+    /// Previously replaced or stopped handles whose graceful `close()` may
+    /// still be draining an active turn. Retained until their subprocess exits
+    /// so `stop_copilot_sync()` can force-close them before app exit.
+    retiring: Vec<Arc<cli_llm::WarmCopilot>>,
+    /// Set by `stop_copilot_sync()` on app exit so late concurrent callers
+    /// cannot install or prime a fresh subprocess after synchronous teardown.
+    closed: bool,
 }
 
 /// Keeps the cleanup model's server running while dictations need it, and
@@ -1060,6 +1136,9 @@ pub struct Engine {
     idle: Duration,
     state: Mutex<EngineState>,
     changed: Condvar,
+    /// Shared warm GitHub Copilot SDK server pool for dictation cleanup and
+    /// writing mode, keyed by `(binary, model)`.
+    copilot: Mutex<CopilotPool>,
 }
 
 #[derive(Default)]
@@ -1082,7 +1161,100 @@ impl Engine {
             idle,
             state: Mutex::new(EngineState::default()),
             changed: Condvar::new(),
+            copilot: Mutex::new(CopilotPool::default()),
         })
+    }
+
+    /// Returns (and primes in the background) the warm GitHub Copilot handle
+    /// for `(binary, model)`. Reuses the running server across consecutive
+    /// dictations and writing mode turns.
+    pub fn warm_copilot(&self, binary: &std::path::Path, model: &str) -> Arc<cli_llm::WarmCopilot> {
+        let model = model.trim();
+        let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+        if pool.closed {
+            return Arc::new(cli_llm::WarmCopilot::new_closed(
+                binary.to_path_buf(),
+                model.to_string(),
+            ));
+        }
+        pool.retiring.retain(|w| w.has_live_process());
+        if let Some((b, m, warm)) = pool.current.as_ref() {
+            if b == binary && m == model {
+                let warm = Arc::clone(warm);
+                drop(pool);
+                warm.prime();
+                return warm;
+            }
+        }
+        let prev = pool.current.take().map(|(_, _, w)| w);
+        if let Some(ref old) = prev {
+            pool.retiring.push(Arc::clone(old));
+        }
+        let warm = Arc::new(cli_llm::WarmCopilot::new(
+            binary.to_path_buf(),
+            model.to_string(),
+        ));
+        pool.current = Some((binary.to_path_buf(), model.to_string(), Arc::clone(&warm)));
+        drop(pool);
+        if let Some(old) = prev {
+            let _ = std::thread::Builder::new()
+                .name("cleanup-copilot-stop".into())
+                .spawn(move || old.close());
+        }
+        warm.prime();
+        warm
+    }
+
+    /// Stops any warm GitHub Copilot server in the background.
+    pub fn stop_copilot(&self) {
+        let prev = {
+            let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+            pool.retiring.retain(|w| w.has_live_process());
+            let prev = pool.current.take().map(|(_, _, w)| w);
+            if let Some(ref old) = prev {
+                pool.retiring.push(Arc::clone(old));
+            }
+            prev
+        };
+        if let Some(old) = prev {
+            let _ = std::thread::Builder::new()
+                .name("cleanup-copilot-stop".into())
+                .spawn(move || old.close());
+        }
+    }
+
+    /// Synchronously stops every live or retiring warm GitHub Copilot server,
+    /// permanently closes the pool against new acquisitions, and waits for
+    /// every child process tree and scratch directory to clean up. Use on app
+    /// exit.
+    pub fn stop_copilot_sync(&self) {
+        let handles = {
+            let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+            pool.closed = true;
+            let mut all = std::mem::take(&mut pool.retiring);
+            if let Some((_, _, cur)) = pool.current.take() {
+                all.push(cur);
+            }
+            all
+        };
+        let deadline = Instant::now() + Duration::from_millis(500);
+        for handle in handles {
+            let drain = deadline.saturating_duration_since(Instant::now());
+            handle.force_close(drain);
+        }
+    }
+
+    /// One request via the shared warm GitHub Copilot server (writing mode).
+    pub fn ask_copilot(
+        &self,
+        binary: &std::path::Path,
+        model: &str,
+        system: &str,
+        user: &str,
+        timeout: Duration,
+    ) -> Result<cli_llm::CliAnswer> {
+        let warm = self.warm_copilot(binary, model);
+        warm.ask(system, user, timeout)
     }
 
     fn lock(&self) -> MutexGuard<'_, EngineState> {
@@ -1230,6 +1402,7 @@ impl Engine {
                 .name("cleanup-stop".into())
                 .spawn(move || drop(server));
         }
+        self.stop_copilot();
     }
 
     /// One request outside a dictation's cleanup (writing mode): starts the
@@ -1442,8 +1615,8 @@ impl Session {
         }
     }
 
-    /// The step's model: Claude Code while `cli` is set, else the built-in
-    /// model's server (waiting up to [`LOAD_WAIT`] for it to load).
+    /// The step's model: Claude Code or GitHub Copilot while `cli` is set, else
+    /// the built-in model's server (waiting up to [`LOAD_WAIT`] for it to load).
     fn model<'a>(
         engine: &Arc<Engine>,
         model: &'a mut Option<StepModel>,
@@ -1452,14 +1625,43 @@ impl Session {
     ) -> Result<&'a dyn Model> {
         if model.is_none() {
             if let Some(c) = cli.clone() {
-                match Claude::new(c, system) {
-                    Ok(m) => *model = Some(StepModel::Claude(m)),
-                    Err(e) => {
+                match c.kind {
+                    CliKind::Claude => match Claude::new(c, system) {
+                        Ok(m) => *model = Some(StepModel::Claude(m)),
+                        Err(e) => {
+                            log::warn!(
+                                "Dictation cleanup: Claude Code is not usable ({e:#}); the built-in model takes over"
+                            );
+                            *cli = None;
+                            engine.warm("Claude Code failed");
+                        }
+                    },
+                    CliKind::Copilot => {
+                        if !c.binary.is_file() {
+                            log::warn!(
+                                "Dictation cleanup: GitHub Copilot CLI is missing ({}); the built-in model takes over",
+                                c.binary.display()
+                            );
+                            *cli = None;
+                            engine.warm("GitHub Copilot missing");
+                        } else if cli_llm::limited_until(CliKind::Copilot, &c.binary).is_some() {
+                            log::warn!(
+                                "Dictation cleanup: GitHub Copilot is rate-limited; the built-in model takes over"
+                            );
+                            *cli = None;
+                            engine.warm("GitHub Copilot rate-limited");
+                        } else {
+                            let warm = engine.warm_copilot(&c.binary, &c.model);
+                            *model = Some(StepModel::Copilot(Copilot::new(warm)));
+                        }
+                    }
+                    other => {
                         log::warn!(
-                            "Dictation cleanup: Claude Code is not usable ({e:#}); the built-in model takes over"
+                            "Dictation cleanup: {} is not supported for live cleanup; the built-in model takes over",
+                            other.label()
                         );
                         *cli = None;
-                        engine.warm("Claude Code failed");
+                        engine.warm("unsupported cleanup CLI");
                     }
                 }
             }
@@ -1470,30 +1672,30 @@ impl Session {
         Ok(model.as_ref().expect("set above").get())
     }
 
-    /// After a failed step: when it was Claude Code's, the built-in model
-    /// takes over for the rest of this dictation. Whether to try the step
-    /// again.
+    /// After a failed step: when it was a CLI's (Claude Code or GitHub Copilot),
+    /// the built-in model takes over for the rest of this dictation. Whether to
+    /// try the step again.
     fn fall_back(
         engine: &Arc<Engine>,
         model: &mut Option<StepModel>,
         cli: &mut Option<CliCleanup>,
         r: &Result<impl Sized>,
     ) -> bool {
-        if !matches!(model, Some(StepModel::Claude(_))) {
+        let Some(label) = model.as_ref().and_then(StepModel::cli_label) else {
             return false;
-        }
+        };
         if let Err(e) = r {
             let why = e
                 .downcast_ref::<cli_llm::CliError>()
                 .map(|c| c.failure.code())
                 .unwrap_or("failed");
             log::warn!(
-                "Dictation cleanup: Claude Code failed ({why}: {e:#}); the built-in model takes over"
+                "Dictation cleanup: {label} failed ({why}: {e:#}); the built-in model takes over"
             );
         }
         *model = None;
         *cli = None;
-        engine.warm("Claude Code failed");
+        engine.warm(&format!("{label} failed"));
         true
     }
 
@@ -2133,5 +2335,159 @@ mod tests {
         let r = session.finish("Hallo.", Duration::from_secs(5));
         assert!(r.is_err());
         assert!(t0.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_copilot_sync_terminates_retired_warm_handle_after_model_switch() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-engine-copilot-retired-exit-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let entered_file = dir.join("entered.flag");
+        let bin = dir.join("mock-copilot-engine");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+if not os.path.exists({meta_file:?}):
+    with open({meta_file:?}, "w", encoding="utf-8") as f:
+        json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": 4}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": 4, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        open({entered_file:?}, "w").close()
+        time.sleep(30)
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+            entered_file = entered_file.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let engine = Engine::new(llm::CLEANUP_MODEL, Duration::from_secs(30));
+        let engine_bg = Arc::clone(&engine);
+        let bin_bg = bin.clone();
+        let req = std::thread::spawn(move || {
+            engine_bg.ask_copilot(&bin_bg, "model-a", "sys", "hang", Duration::from_secs(20))
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            entered_file.exists(),
+            "first warm handle never started turn"
+        );
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let old_pid = meta["pid"].as_u64().unwrap() as i32;
+        let old_cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+
+        // Switching model replaces `current` and retires `model-a` while its turn is still active.
+        let _new_handle = engine.warm_copilot(&bin, "model-b");
+
+        // Exit teardown must synchronously kill both `model-b` and the retiring `model-a` handle.
+        engine.stop_copilot_sync();
+
+        let alive = unsafe { libc::kill(old_pid, 0) == 0 };
+        assert!(
+            !alive,
+            "stop_copilot_sync must kill retired handle's process (pid {old_pid})"
+        );
+        assert!(
+            !old_cwd.exists(),
+            "stop_copilot_sync must remove retired handle's scratch dir before returning"
+        );
+        let res = req.join().unwrap();
+        assert!(res.is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warm_copilot_after_stop_copilot_sync_rejects_and_spawns_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-cleanup-closed-pool-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("fake-copilot-closed");
+        let spawn_marker = dir.join("spawned.txt");
+        let script = format!(
+            "#!/bin/sh\necho spawned >> {:?}\nexit 1\n",
+            spawn_marker.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let engine = Engine::new(llm::CLEANUP_MODEL, Duration::from_secs(30));
+        engine.stop_copilot_sync();
+
+        let warm = engine.warm_copilot(&bin, "gpt-5-mini");
+        warm.prime();
+        let res = engine.ask_copilot(&bin, "gpt-5-mini", "sys", "hi", Duration::from_secs(5));
+        assert!(
+            res.is_err(),
+            "ask_copilot after stop_copilot_sync must fail"
+        );
+        assert!(
+            !warm.has_live_process(),
+            "handle returned after stop_copilot_sync must stay closed"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !spawn_marker.exists(),
+            "pool closed by stop_copilot_sync must never spawn a subprocess"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
