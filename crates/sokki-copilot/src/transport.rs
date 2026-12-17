@@ -10,6 +10,8 @@ use std::time::Duration;
 use copilot_sdk::{Client, ClientMode};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+#[cfg(test)]
+use tokio::sync::Notify;
 
 use crate::error::{classify_error, CopilotError, FailureKind};
 
@@ -47,6 +49,8 @@ pub struct ChildGuard {
     job: Option<win_job::WinJob>,
     temp_dir: Option<PathBuf>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    #[cfg(test)]
+    stderr_notify: Arc<Notify>,
 }
 
 impl ChildGuard {
@@ -60,6 +64,29 @@ impl ChildGuard {
             return String::new();
         };
         ring.iter().cloned().collect::<Vec<_>>().join(" | ")
+    }
+
+    /// Wait until the background stderr reader has buffered a line matching
+    /// `needle`, or `timeout` elapses. Used by regression tests to eliminate
+    /// scheduling races between stdout responses and stderr ingestion.
+    #[cfg(test)]
+    pub(crate) async fn wait_for_stderr_contains(&self, needle: &str, timeout: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.stderr_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.stderr_summary().contains(needle) {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                return self.stderr_summary().contains(needle);
+            }
+        }
     }
 
     /// Returns `true` if the underlying child process has exited (or was
@@ -699,8 +726,12 @@ async fn spawn_client_inner(
     let stderr = child.stderr.take();
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_LIMIT)));
+    #[cfg(test)]
+    let stderr_notify = Arc::new(Notify::new());
     if let Some(stderr) = stderr {
         let tail = Arc::clone(&stderr_tail);
+        #[cfg(test)]
+        let notify = Arc::clone(&stderr_notify);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -715,6 +746,8 @@ async fn spawn_client_inner(
                     }
                     ring.push_back(trimmed.to_string());
                 }
+                #[cfg(test)]
+                notify.notify_waiters();
             }
         });
     }
@@ -725,6 +758,8 @@ async fn spawn_client_inner(
         job,
         temp_dir: Some(root),
         stderr_tail,
+        #[cfg(test)]
+        stderr_notify,
     };
 
     let client = match Client::from_streams(mode, stdout, stdin, effective_work_dir.clone()) {

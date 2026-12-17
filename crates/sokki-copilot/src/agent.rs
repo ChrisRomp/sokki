@@ -17,7 +17,7 @@
 //!   [`PermissionResult::user_not_available`] so enterprise managed policy is
 //!   never bypassed headlessly.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -37,6 +37,9 @@ use serde_json::Value;
 use crate::error::{self, CopilotError, FailureKind};
 use crate::transport;
 use crate::{Answer, Request, STARTUP_TIMEOUT};
+
+const MAX_TREE_SCAN_ENTRIES: usize = 16_384;
+const MAX_TREE_SCAN_DEPTH: usize = 64;
 
 /// Agent execution configuration for Workflows (`--agent copilot`).
 pub struct AgentOptions<'a> {
@@ -310,7 +313,7 @@ impl AgentPolicy {
         }
         if resolved.is_dir() && !self.directory_tree_contained_in_workspace(&resolved) {
             return PermissionResult::reject(Some(
-                "directory contains a symlink outside the meeting workspace; denied by Sokki workflow policy"
+                "directory safety could not be verified within the meeting workspace; denied by Sokki workflow policy"
                     .into(),
             ));
         }
@@ -506,69 +509,99 @@ impl AgentPolicy {
     /// within `self.workspace_dir`, with no dangling, cyclic, or external
     /// symlinks. Fails closed on I/O errors or safety bounds.
     fn directory_tree_contained_in_workspace(&self, root_dir: &Path) -> bool {
-        const MAX_TREE_SCAN_ENTRIES: usize = 16_384;
-        const MAX_TREE_SCAN_DEPTH: usize = 64;
-
         let Ok(canon_root) = std::fs::canonicalize(root_dir) else {
             return false;
         };
         if !canon_root.starts_with(&self.workspace_dir) {
             return false;
         }
-        let mut visited: HashSet<PathBuf> = HashSet::new();
-        let mut stack: Vec<(PathBuf, usize)> = vec![(canon_root.clone(), 0)];
-        visited.insert(canon_root);
         let mut seen_entries = 0usize;
+        let mut active: HashSet<PathBuf> = HashSet::new();
+        let mut completed: HashMap<PathBuf, usize> = HashMap::new();
+        self.walk_contained_dir(
+            &canon_root,
+            0,
+            MAX_TREE_SCAN_ENTRIES,
+            MAX_TREE_SCAN_DEPTH,
+            &mut seen_entries,
+            &mut active,
+            &mut completed,
+        )
+        .is_some()
+    }
 
-        while let Some((dir, depth)) = stack.pop() {
-            if depth > MAX_TREE_SCAN_DEPTH {
-                return false;
+    #[allow(clippy::too_many_arguments)]
+    fn walk_contained_dir(
+        &self,
+        dir: &Path,
+        depth: usize,
+        max_entries: usize,
+        max_depth: usize,
+        seen_entries: &mut usize,
+        active: &mut HashSet<PathBuf>,
+        completed: &mut HashMap<PathBuf, usize>,
+    ) -> Option<usize> {
+        if depth > max_depth {
+            return None;
+        }
+        if let Some(&subtree_height) = completed.get(dir) {
+            return (depth + subtree_height <= max_depth).then_some(subtree_height);
+        }
+        if !active.insert(dir.to_path_buf()) {
+            // Symlink cycle back to an active ancestor directory — fail closed.
+            return None;
+        }
+        let entries = std::fs::read_dir(dir).ok()?;
+        let mut max_child_height = 0usize;
+        for entry_res in entries {
+            *seen_entries += 1;
+            if *seen_entries > max_entries {
+                active.remove(dir);
+                return None;
             }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                return false;
-            };
-            for entry_res in entries {
-                seen_entries += 1;
-                if seen_entries > MAX_TREE_SCAN_ENTRIES {
-                    return false;
+            let entry = entry_res.ok()?;
+            let ft = entry.file_type().ok()?;
+            let path = entry.path();
+            if ft.is_symlink() {
+                let resolved = resolve_path_strict(dir, &path)?;
+                if !resolved.starts_with(&self.workspace_dir) {
+                    active.remove(dir);
+                    return None;
                 }
-                let Ok(entry) = entry_res else {
-                    return false;
-                };
-                let Ok(ft) = entry.file_type() else {
-                    return false;
-                };
-                let path = entry.path();
-                if ft.is_symlink() {
-                    let Some(resolved) = resolve_path_strict(&dir, &path) else {
-                        return false;
-                    };
-                    if !resolved.starts_with(&self.workspace_dir) {
-                        return false;
-                    }
-                    match std::fs::metadata(&resolved) {
-                        Ok(target_meta) if target_meta.is_dir() => {
-                            if visited.insert(resolved.clone()) {
-                                stack.push((resolved, depth + 1));
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(_) => return false,
-                    }
-                } else if ft.is_dir() {
-                    let Ok(canon_child) = std::fs::canonicalize(&path) else {
-                        return false;
-                    };
-                    if !canon_child.starts_with(&self.workspace_dir) {
-                        return false;
-                    }
-                    if visited.insert(canon_child.clone()) {
-                        stack.push((canon_child, depth + 1));
-                    }
+                let target_meta = std::fs::metadata(&resolved).ok()?;
+                if target_meta.is_dir() {
+                    let child_h = self.walk_contained_dir(
+                        &resolved,
+                        depth + 1,
+                        max_entries,
+                        max_depth,
+                        seen_entries,
+                        active,
+                        completed,
+                    )?;
+                    max_child_height = max_child_height.max(child_h + 1);
                 }
+            } else if ft.is_dir() {
+                let canon_child = std::fs::canonicalize(&path).ok()?;
+                if !canon_child.starts_with(&self.workspace_dir) {
+                    active.remove(dir);
+                    return None;
+                }
+                let child_h = self.walk_contained_dir(
+                    &canon_child,
+                    depth + 1,
+                    max_entries,
+                    max_depth,
+                    seen_entries,
+                    active,
+                    completed,
+                )?;
+                max_child_height = max_child_height.max(child_h + 1);
             }
         }
-        true
+        active.remove(dir);
+        completed.insert(dir.to_path_buf(), max_child_height);
+        Some(max_child_height)
     }
 
     fn shell_path_allowed(&self, base_dir: &Path, raw: &str) -> bool {
@@ -596,12 +629,7 @@ impl AgentPolicy {
         false
     }
 
-    fn shell_arg_allowed_in_workspace(
-        &self,
-        base_dir: &Path,
-        arg: &str,
-        end_of_options: bool,
-    ) -> bool {
+    fn shell_arg_allowed_in_workspace(&self, base_dir: &Path, arg: &str) -> bool {
         let has_path_marker = |s: &str| -> bool {
             s.contains('/')
                 || s.contains('\\')
@@ -653,37 +681,11 @@ impl AgentPolicy {
             }
         };
 
-        // 0. After `--` (end of options), every token is a literal operand:
-        //    always validate the complete literal path (so a symlink named
-        //    `-a=foo` or `-f` cannot be skipped as option syntax), and still
-        //    validate `key=value` suffixes for tools like `dd` that parse
-        //    assignments after `--`.
-        if end_of_options {
-            if !check_candidate(arg) {
-                return false;
-            }
-            if let Some((_, rhs)) = arg.split_once('=') {
-                let mut rem = rhs;
-                loop {
-                    if !rem.is_empty() && !check_candidate(rem) {
-                        return false;
-                    }
-                    match rem.split_once('=') {
-                        Some((_, next)) => rem = next,
-                        None => break,
-                    }
-                }
-            }
-            return true;
-        }
-
         // 1. Option tokens without `=`:
-        //    - Reject any option carrying embedded path/traversal/home/drive
-        //      markers (e.g. `-C/etc`, `-f../secret`, `-o~/x`, `-IC:\Windows`)
-        //      as ambiguous attached short-option syntax.
-        //    - For multi-char single-dash tokens (e.g. `-fescape`, `-xfescape`),
-        //      validate every attached suffix so a workspace symlink operand
-        //      pointing outside the workspace cannot pass unchecked.
+        //    Always validate BOTH option syntax and the full literal token so
+        //    commands that consume `--` as an option value (e.g. `grep -e --
+        //    -f/etc/passwd`) cannot create a parser differential, while literal
+        //    option-named symlinks (e.g. `-f`, `--`) are still checked on disk.
         if arg.starts_with('-') && !arg.contains('=') {
             let rest = arg.trim_start_matches('-');
             if has_path_marker(rest) {
@@ -768,17 +770,15 @@ impl AgentPolicy {
             return false;
         }
         if self.workspace_only {
-            let mut end_of_options = false;
+            // Validate every argument under BOTH option/assignment rules and
+            // literal-path rules without switching parser modes on `--`, since
+            // an earlier option (e.g. `-e --`) may consume `--` as its value.
             let mut has_traversal_flag = false;
             for arg in &argv[1..] {
-                if !end_of_options && arg == "--" {
-                    end_of_options = true;
-                    continue;
-                }
-                if !end_of_options && is_traversal_or_follow_flag(arg) {
+                if is_traversal_or_follow_flag(arg) {
                     has_traversal_flag = true;
                 }
-                if !self.shell_arg_allowed_in_workspace(base_dir, arg, end_of_options) {
+                if !self.shell_arg_allowed_in_workspace(base_dir, arg) {
                     return false;
                 }
             }
@@ -853,7 +853,7 @@ impl AgentPolicy {
 }
 
 struct AgentPermissionHandler {
-    policy: AgentPolicy,
+    policy: Arc<AgentPolicy>,
 }
 
 #[async_trait]
@@ -864,7 +864,13 @@ impl PermissionHandler for AgentPermissionHandler {
         _request_id: RequestId,
         data: PermissionRequestData,
     ) -> PermissionResult {
-        self.policy.evaluate(&data)
+        let policy = Arc::clone(&self.policy);
+        match tokio::task::spawn_blocking(move || policy.evaluate(&data)).await {
+            Ok(result) => result,
+            Err(_) => PermissionResult::reject(Some(
+                "permission evaluation failed; denied by Sokki workflow policy".into(),
+            )),
+        }
     }
 }
 
@@ -918,7 +924,7 @@ async fn run_agent_on_client(
         .with_trust_working_directory(WorkingDirectoryTrust::Session);
     opts.permissions =
         SessionPermissionOptions::new().with_on_request(Arc::new(AgentPermissionHandler {
-            policy: policy.clone(),
+            policy: Arc::new(policy.clone()),
         }));
 
     if policy.deny_urls && !policy.allow_all {
@@ -2390,9 +2396,11 @@ while True:
         std::os::unix::fs::symlink(&outside, ws.join("-d=dir")).unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("-f")).unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("--")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("escape")).unwrap();
 
         let policy =
-            AgentPolicy::from_flags(&ws, &["sokki search", "ls", "dd"], None, None).unwrap();
+            AgentPolicy::from_flags(&ws, &["sokki search", "ls", "dd", "grep"], None, None)
+                .unwrap();
         for denied in [
             "sokki search -- -a=foo",
             "sokki search -a=foo",
@@ -2402,6 +2410,13 @@ while True:
             "sokki search -- --",
             "dd -- if=/etc/passwd",
             "ls -- -a=foo",
+            // `--` consumed as an option value (e.g. `-e --`) must NEVER disable
+            // option-syntax or traversal validation for subsequent tokens.
+            "grep -e -- -f/etc/passwd",
+            "grep -e -- -fescape",
+            "sokki search -e -- -C/etc",
+            "sokki search -e -- -fescape",
+            "sokki search -e -- -r",
         ] {
             let req = make_req(
                 PermissionRequestKind::Shell,
@@ -2409,7 +2424,7 @@ while True:
             );
             assert!(
                 is_rejected(&policy.evaluate(&req)),
-                "option-like symlink operand must be rejected: {denied}"
+                "option-like symlink or post-`--` option operand must be rejected: {denied}"
             );
         }
 
@@ -2485,8 +2500,10 @@ while True:
             "grep -r secret sub",
             "chmod -R +x sub",
             "find indirect_src",
+            "sokki search indirect_src",
             "sokki search sub",
             "sokki search -r query",
+            "sokki search -e -- -r query",
         ] {
             let req = make_req(
                 PermissionRequestKind::Shell,
@@ -2534,6 +2551,151 @@ while True:
         assert!(
             is_rejected(&policy.evaluate(&cross_dir)),
             "crossing from clean_sub into directory with nested escaping symlink must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_tree_traversal_rejects_cycles_and_allows_dag_aliases() {
+        let root = std::env::temp_dir().join(format!(
+            "sokki-agent-dir-cycles-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws = root.join("ws");
+        let self_cycle = ws.join("self_cycle");
+        let ancestor_cycle = ws.join("ancestor_cycle");
+        let ancestor_child = ancestor_cycle.join("child");
+        let mutual_a = ws.join("mutual_a");
+        let mutual_b = ws.join("mutual_b");
+        let dag_root = ws.join("dag_root");
+        let dag_shared = dag_root.join("shared");
+        let dag_a = dag_root.join("a");
+        let dag_b = dag_root.join("b");
+        for dir in [
+            &self_cycle,
+            &ancestor_child,
+            &mutual_a,
+            &mutual_b,
+            &dag_shared,
+            &dag_a,
+            &dag_b,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(dag_shared.join("ok.md"), "ok").unwrap();
+
+        // Direct self-cycle, ancestor cycle, and mutual two-directory cycle.
+        std::os::unix::fs::symlink(&self_cycle, self_cycle.join("loop")).unwrap();
+        std::os::unix::fs::symlink(&ancestor_cycle, ancestor_child.join("up")).unwrap();
+        std::os::unix::fs::symlink(&mutual_b, mutual_a.join("to_b")).unwrap();
+        std::os::unix::fs::symlink(&mutual_a, mutual_b.join("to_a")).unwrap();
+
+        // Harmless acyclic DAG aliases pointing to the same clean sibling directory.
+        std::os::unix::fs::symlink(&dag_shared, dag_a.join("shared_link")).unwrap();
+        std::os::unix::fs::symlink(&dag_shared, dag_b.join("shared_link")).unwrap();
+
+        let policy = AgentPolicy::from_flags(&ws, &["sokki search"], None, None).unwrap();
+
+        for cyclic in ["self_cycle", "ancestor_cycle", "mutual_a", "mutual_b"] {
+            assert!(
+                !policy.directory_tree_contained_in_workspace(&ws.join(cyclic)),
+                "cyclic directory symlink must be rejected fail-closed: {cyclic}"
+            );
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": format!("sokki search {cyclic}") }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&req)),
+                "shell operand pointing to cyclic directory must be rejected: {cyclic}"
+            );
+        }
+
+        // Harmless DAG aliases inside `dag_root` must still be approved.
+        assert!(
+            policy.directory_tree_contained_in_workspace(&dag_root),
+            "acyclic DAG directory aliases inside workspace should be permitted"
+        );
+        let dag_req = make_req(
+            PermissionRequestKind::Shell,
+            json!({ "fullCommandText": "sokki search dag_root" }),
+        );
+        assert!(
+            is_approved(&policy.evaluate(&dag_req)),
+            "shell operand with harmless DAG aliases should be approved"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn directory_tree_traversal_enforces_exact_depth_and_entry_limits() {
+        let root = std::env::temp_dir().join(format!(
+            "sokki-agent-tree-limits-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws = root.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let policy = AgentPolicy::from_flags(&ws, &["sokki search"], None, None).unwrap();
+
+        // 1. Depth limit: exact MAX_TREE_SCAN_DEPTH passes; MAX_TREE_SCAN_DEPTH + 1 fails.
+        let depth_root = ws.join("depth_tree");
+        let mut cur = depth_root.clone();
+        std::fs::create_dir_all(&cur).unwrap();
+        for i in 1..=MAX_TREE_SCAN_DEPTH {
+            cur = cur.join(format!("d{i}"));
+            std::fs::create_dir(&cur).unwrap();
+        }
+        std::fs::write(cur.join("leaf.txt"), "ok").unwrap();
+        assert!(
+            policy.directory_tree_contained_in_workspace(&depth_root),
+            "clean tree at exact MAX_TREE_SCAN_DEPTH ({MAX_TREE_SCAN_DEPTH}) must be permitted"
+        );
+
+        let over_depth = cur.join("too_deep");
+        std::fs::create_dir(&over_depth).unwrap();
+        assert!(
+            !policy.directory_tree_contained_in_workspace(&depth_root),
+            "tree exceeding MAX_TREE_SCAN_DEPTH ({}) must be rejected",
+            MAX_TREE_SCAN_DEPTH + 1
+        );
+
+        // 2. Entry limit: exact MAX_TREE_SCAN_ENTRIES passes; MAX_TREE_SCAN_ENTRIES + 1 fails.
+        //    Distribute across 16 buckets to keep directory creation fast on every FS.
+        let entries_root = ws.join("entries_tree");
+        std::fs::create_dir_all(&entries_root).unwrap();
+        const BUCKETS: usize = 16;
+        let files_needed = MAX_TREE_SCAN_ENTRIES - BUCKETS;
+        let per_bucket = files_needed / BUCKETS;
+        let remainder = files_needed % BUCKETS;
+        for b in 0..BUCKETS {
+            let bucket = entries_root.join(format!("b{b:02}"));
+            std::fs::create_dir(&bucket).unwrap();
+            let count = per_bucket + usize::from(b < remainder);
+            for f in 0..count {
+                std::fs::File::create(bucket.join(format!("f{f}"))).unwrap();
+            }
+        }
+        assert!(
+            policy.directory_tree_contained_in_workspace(&entries_root),
+            "clean tree at exact MAX_TREE_SCAN_ENTRIES ({MAX_TREE_SCAN_ENTRIES}) must be permitted"
+        );
+
+        std::fs::File::create(entries_root.join("b00").join("overflow")).unwrap();
+        assert!(
+            !policy.directory_tree_contained_in_workspace(&entries_root),
+            "tree exceeding MAX_TREE_SCAN_ENTRIES ({}) must be rejected",
+            MAX_TREE_SCAN_ENTRIES + 1
         );
 
         let _ = std::fs::remove_dir_all(&root);

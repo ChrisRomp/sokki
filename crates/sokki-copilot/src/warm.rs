@@ -224,6 +224,24 @@ impl WarmClient {
         }
     }
 
+    #[cfg(test)]
+    fn wait_for_stderr_contains(&self, needle: &str, timeout: Duration) -> bool {
+        let Ok(rt) = crate::runtime() else {
+            return false;
+        };
+        rt.block_on(async {
+            let live = self.inner.state.lock().await.clone();
+            let Some(live) = live else {
+                return false;
+            };
+            let guard = live.guard.lock().await;
+            match guard.as_ref() {
+                Some(guard) => guard.wait_for_stderr_contains(needle, timeout).await,
+                None => false,
+            }
+        })
+    }
+
     /// Create a warm client handle that starts permanently closed and never
     /// spawns a subprocess. Used by callers whose shutdown gate has already
     /// closed (e.g. during synchronous app-exit teardown).
@@ -1949,8 +1967,14 @@ while True:
             let h_a = s.spawn(|| warm.ask("sys", "overlap-a", Duration::from_secs(10)));
             let h_b = s.spawn(|| warm.ask("sys", "overlap-b", Duration::from_secs(10)));
             let a = h_a.join().unwrap();
-            // Confirm turn A has returned (active count dropped to 1) before releasing turn B.
+            // Confirm turn A has returned (active count dropped to 1) AND that
+            // the separate stderr reader task has already buffered turn A's 429
+            // warning before releasing turn B.
             assert_eq!(a.as_ref().unwrap().text, "overlap A ok");
+            assert!(
+                warm.wait_for_stderr_contains("429 rate limit exceeded", Duration::from_secs(5)),
+                "stderr reader must buffer turn A's warning before releasing turn B"
+            );
             std::fs::write(&release_b, "go").unwrap();
             let b = h_b.join().unwrap();
             (a, b)
