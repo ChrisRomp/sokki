@@ -387,3 +387,27 @@ test("useFoundClis ignores stale find_llm_clis responses after refreshKey change
   await expect(page.getByText(/goes to GitHub/)).toBeVisible();
   await expect(page.getByText(/is not installed on this Mac/)).toHaveCount(0);
 });
+
+test("trims surrounding whitespace in dictation_cleanup_cli_provider", async ({
+  page,
+}) => {
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    appSettings: {
+      dictation_cleanup_cli: true,
+      dictation_cleanup_cli_provider: " copilot_cli ",
+      meetings: { llm_provider: "claude_cli" },
+    },
+    extra: {
+      find_llm_clis: [CLAUDE, COPILOT],
+    },
+  });
+
+  await expect(page.getByText("Clean up with GitHub Copilot")).toBeVisible();
+  await expect(page.getByText(/goes to GitHub/)).toBeVisible();
+  await expect(page.getByLabel("CLI for dictation cleanup")).toHaveValue(
+    "copilot_cli",
+  );
+});

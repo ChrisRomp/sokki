@@ -37,6 +37,42 @@ pub fn spawn_args() -> Vec<OsString> {
     .collect()
 }
 
+struct StderrRing {
+    next_seq: u64,
+    lines: VecDeque<(u64, String)>,
+}
+
+impl StderrRing {
+    fn new() -> Self {
+        Self {
+            next_seq: 0,
+            lines: VecDeque::with_capacity(STDERR_RING_LIMIT),
+        }
+    }
+
+    fn push(&mut self, line: String) {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        if self.lines.len() >= STDERR_RING_LIMIT {
+            self.lines.pop_front();
+        }
+        self.lines.push_back((seq, line));
+    }
+
+    fn cursor(&self) -> u64 {
+        self.next_seq
+    }
+
+    fn since(&self, cursor: u64) -> String {
+        self.lines
+            .iter()
+            .filter(|(seq, _)| *seq >= cursor)
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+}
+
 /// Owned child process and ephemeral working directory.
 ///
 /// Dropping this guard terminates the entire child process group/tree if still
@@ -46,16 +82,31 @@ pub struct ChildGuard {
     #[cfg(windows)]
     job: Option<win_job::WinJob>,
     temp_dir: Option<PathBuf>,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    stderr_tail: Arc<Mutex<StderrRing>>,
 }
 
 impl ChildGuard {
-    /// Return the last few lines written to stderr by the child process.
-    pub fn stderr_summary(&self) -> String {
-        let Ok(buf) = self.stderr_tail.lock() else {
+    /// Current stderr sequence watermark. Pass the returned cursor to
+    /// [`stderr_since`](Self::stderr_since) to inspect only lines written after
+    /// this point (avoiding stale lines from earlier turns on a warm server).
+    pub fn stderr_cursor(&self) -> u64 {
+        self.stderr_tail
+            .lock()
+            .map(|ring| ring.cursor())
+            .unwrap_or(0)
+    }
+
+    /// Return stderr lines recorded at or after `cursor`.
+    pub fn stderr_since(&self, cursor: u64) -> String {
+        let Ok(ring) = self.stderr_tail.lock() else {
             return String::new();
         };
-        buf.iter().cloned().collect::<Vec<_>>().join(" | ")
+        ring.since(cursor)
+    }
+
+    /// Return the last few lines written to stderr by the child process.
+    pub fn stderr_summary(&self) -> String {
+        self.stderr_since(0)
     }
 
     /// Returns `true` if the underlying child process has exited (or was
@@ -92,6 +143,35 @@ impl ChildGuard {
         #[cfg(not(unix))]
         {
             matches!(child.try_wait(), Ok(Some(_)))
+        }
+    }
+
+    /// Immediately terminate the entire child process tree, reap the leader
+    /// process, and remove the ephemeral scratch directory. Used when startup
+    /// is cancelled mid-handshake so callers (e.g. `WarmClient::force_close`)
+    /// never return while the child is still exiting or unreaped.
+    pub async fn kill_and_wait(mut self) {
+        if let Some(child) = self.child.as_mut() {
+            #[cfg(windows)]
+            if let Some(job) = self.job.take() {
+                job.terminate();
+                drop(job);
+            }
+            #[cfg(unix)]
+            if let Some(pgid) = child.id() {
+                let _ = signal_process_group(pgid, libc::SIGKILL);
+            }
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            self.child = None;
+        } else {
+            #[cfg(windows)]
+            if let Some(job) = self.job.take() {
+                job.terminate();
+            }
+        }
+        if let Some(dir) = self.temp_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -508,6 +588,70 @@ pub async fn spawn_client_with_options(
     mode: ClientMode,
     working_dir: Option<&Path>,
 ) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    spawn_client_inner(
+        binary,
+        background,
+        startup_timeout,
+        env_path,
+        mode,
+        working_dir,
+        None,
+    )
+    .await
+}
+
+/// Spawn `binary` in stdio server mode (`ClientMode::Empty`) with cooperative
+/// startup cancellation. If `cancel_rx` becomes `true` before the protocol
+/// handshake finishes, the spawned process tree is immediately terminated and
+/// reaped and its scratch directory is removed before this future returns.
+pub async fn spawn_client_cancellable(
+    binary: &Path,
+    background: bool,
+    startup_timeout: Duration,
+    env_path: Option<&str>,
+    cancel_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    spawn_client_inner(
+        binary,
+        background,
+        startup_timeout,
+        env_path,
+        ClientMode::Empty,
+        None,
+        Some(cancel_rx),
+    )
+    .await
+}
+
+async fn wait_for_cancel(cancel_rx: Option<&mut tokio::sync::watch::Receiver<bool>>) {
+    match cancel_rx {
+        Some(rx) => loop {
+            if *rx.borrow() {
+                return;
+            }
+            if rx.changed().await.is_err() {
+                return;
+            }
+        },
+        None => std::future::pending::<()>().await,
+    }
+}
+
+async fn spawn_client_inner(
+    binary: &Path,
+    background: bool,
+    startup_timeout: Duration,
+    env_path: Option<&str>,
+    mode: ClientMode,
+    working_dir: Option<&Path>,
+    mut cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<(Client, ChildGuard, PathBuf, PathBuf), CopilotError> {
+    if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+        return Err(CopilotError::new(
+            FailureKind::Failed,
+            "warm copilot client closed during startup",
+        ));
+    }
     let (root, scratch_work_dir, config_dir) = create_scratch_dirs()?;
     let effective_work_dir = match working_dir {
         Some(dir) => dir.to_path_buf(),
@@ -601,7 +745,7 @@ pub async fn spawn_client_with_options(
     };
     let stderr = child.stderr.take();
 
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_LIMIT)));
+    let stderr_tail = Arc::new(Mutex::new(StderrRing::new()));
     if let Some(stderr) = stderr {
         let tail = Arc::clone(&stderr_tail);
         tokio::spawn(async move {
@@ -613,10 +757,7 @@ pub async fn spawn_client_with_options(
                 }
                 log::debug!("copilot stderr: {trimmed}");
                 if let Ok(mut guard) = tail.lock() {
-                    if guard.len() >= STDERR_RING_LIMIT {
-                        guard.pop_front();
-                    }
-                    guard.push_back(trimmed.to_string());
+                    guard.push(trimmed.to_string());
                 }
             }
         });
@@ -630,32 +771,49 @@ pub async fn spawn_client_with_options(
         stderr_tail,
     };
 
-    let client = Client::from_streams(mode, stdout, stdin, effective_work_dir.clone())
-        .map_err(|e| classify_error(&e.to_string(), &guard.stderr_summary()))?;
-
-    match tokio::time::timeout(startup_timeout, client.verify_protocol_version()).await {
-        Ok(Ok(())) => Ok((client, guard, effective_work_dir, config_dir)),
-        Ok(Err(e)) => {
-            // Give the stderr reader task a brief tick to drain final lines
-            // written right before the child exited.
-            tokio::time::sleep(Duration::from_millis(25)).await;
+    let client = match Client::from_streams(mode, stdout, stdin, effective_work_dir.clone()) {
+        Ok(client) => client,
+        Err(e) => {
             let stderr = guard.stderr_summary();
-            guard.shutdown(client).await;
-            Err(classify_error(&e.to_string(), &stderr))
+            guard.kill_and_wait().await;
+            return Err(classify_error(&e.to_string(), &stderr));
         }
-        Err(_) => {
-            let stderr = guard.stderr_summary();
-            guard.shutdown(client).await;
+    };
+
+    let handshake = tokio::time::timeout(startup_timeout, client.verify_protocol_version());
+    tokio::select! {
+        res = handshake => match res {
+            Ok(Ok(())) => Ok((client, guard, effective_work_dir, config_dir)),
+            Ok(Err(e)) => {
+                // Give the stderr reader task a brief tick to drain final lines
+                // written right before the child exited.
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let stderr = guard.stderr_summary();
+                guard.shutdown(client).await;
+                Err(classify_error(&e.to_string(), &stderr))
+            }
+            Err(_) => {
+                let stderr = guard.stderr_summary();
+                guard.shutdown(client).await;
+                Err(CopilotError::new(
+                    FailureKind::Timeout,
+                    if stderr.is_empty() {
+                        format!(
+                            "copilot server handshake timed out after {}s",
+                            startup_timeout.as_secs()
+                        )
+                    } else {
+                        format!("copilot server handshake timed out: {stderr}")
+                    },
+                ))
+            }
+        },
+        _ = wait_for_cancel(cancel_rx.as_mut()) => {
+            drop(client);
+            guard.kill_and_wait().await;
             Err(CopilotError::new(
-                FailureKind::Timeout,
-                if stderr.is_empty() {
-                    format!(
-                        "copilot server handshake timed out after {}s",
-                        startup_timeout.as_secs()
-                    )
-                } else {
-                    format!("copilot server handshake timed out: {stderr}")
-                },
+                FailureKind::Failed,
+                "warm copilot client closed during startup",
             ))
         }
     }

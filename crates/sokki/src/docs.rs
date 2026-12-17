@@ -1280,10 +1280,10 @@ impl<'a> Live<'a> {
             AutoPreferCopilot,
             AutoPreferClaude,
         }
-        let cli_recipient = match self.text("dictation_cleanup_cli_provider").as_str() {
+        let cli_recipient = match self.text("dictation_cleanup_cli_provider").trim() {
             "copilot_cli" => CleanupRecipient::Copilot,
             "claude_cli" => CleanupRecipient::Claude,
-            _ if self.text("meetings.llm_provider") == "copilot_cli" => {
+            _ if self.text("meetings.llm_provider").trim() == "copilot_cli" => {
                 CleanupRecipient::AutoPreferCopilot
             }
             _ => CleanupRecipient::AutoPreferClaude,
@@ -2517,6 +2517,29 @@ mod tests {
         assert_eq!(
             writing.goes_to,
             "Anthropic (Claude Code) if installed, otherwise GitHub (Copilot CLI)"
+        );
+
+        // 5. Whitespace-padded pinned provider still reports GitHub Copilot rather than auto.
+        let m = machine(
+            json!({
+                "meetings": { "llm_provider": "claude_cli" },
+                "dictation_cleanup_cli": true,
+                "dictation_cleanup_cli_provider": " copilot_cli ",
+                "writing_beta": true,
+                "writing_beta_claude": true,
+            }),
+            json!({}),
+        );
+        let flows = Live::read(&m).flows(&m);
+        let cleanup = flows.iter().find(|f| f.id == "dictation_cleanup").unwrap();
+        assert_eq!(
+            cleanup.goes_to,
+            "GitHub, under the person's GitHub Copilot account"
+        );
+        let writing = flows.iter().find(|f| f.id == "writing_mode").unwrap();
+        assert_eq!(
+            writing.goes_to,
+            "GitHub, under the person's GitHub Copilot account"
         );
     }
 

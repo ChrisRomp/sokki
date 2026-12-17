@@ -20,7 +20,7 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
     const { t } = useTranslation();
     const { getSetting, updateSetting, isUpdating } = useSettings();
     const meetingsSettings = getSetting("meetings");
-    const meetingsProvider = meetingsSettings?.llm_provider ?? "";
+    const meetingsProvider = (meetingsSettings?.llm_provider ?? "").trim();
     const meetingsCliPath = (meetingsSettings?.cli_path ?? "").trim();
     const { found } = useFoundClis(
       true,
@@ -38,7 +38,9 @@ export const DictationCleanupCli: React.FC<DictationCleanupCliProps> =
     const installed = [claude, copilot].filter(
       (c): c is NonNullable<typeof c> => Boolean(c),
     );
-    const rawProvider = getSetting("dictation_cleanup_cli_provider") ?? "";
+    const rawProvider = (
+      getSetting("dictation_cleanup_cli_provider") ?? ""
+    ).trim();
     const explicitProvider =
       rawProvider === "claude_cli" || rawProvider === "copilot_cli"
         ? rawProvider

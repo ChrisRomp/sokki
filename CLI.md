@@ -234,7 +234,8 @@ sokki workflow waiting [--json]
 
 - `new [--agent claude|codex|copilot] TEXT`: the person's Claude Code, Codex or
   GitHub Copilot CLI writes the workflow as a hook into hooks.toml, switched off,
-  and tests it (HOOKS.md, "Neuer Workflow"). Switch it on in Sokki › Workflows.
+  and validates its configuration (HOOKS.md, "Neuer Workflow"). Run
+  `sokki hooks test NAME` before switching it on in Sokki › Workflows.
 - `waiting`: what "Aufgaben abarbeiten lassen" prepared and waits for approval.
 - `tasks [--agent claude|codex|copilot]`: run by the `sokki-tasks` hook with a
   `meeting.note_ready` event on stdin; not for typing by hand.

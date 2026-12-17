@@ -517,34 +517,29 @@ impl AgentPolicy {
     }
 
     fn shell_arg_allowed_in_workspace(&self, base_dir: &Path, arg: &str) -> bool {
-        // Check both the full argument and, for `--flag=value` options, the
-        // value side whenever it looks like a filesystem path or matches an
-        // existing symlink inside the effective working directory. Also reject
-        // short option bundles carrying embedded path/traversal/home/drive
-        // markers (e.g. `-C/etc`, `-f../secret`, `-o~/x`, `-IC:\Windows`).
-        if arg.starts_with('-') && !arg.contains('=') {
-            let rest = arg.trim_start_matches('-');
-            let has_path_marker = rest.contains('/')
-                || rest.contains('\\')
-                || rest.contains("..")
-                || rest.contains('~')
-                || (rest.len() >= 2
-                    && rest
-                        .as_bytes()
+        let has_path_marker = |s: &str| -> bool {
+            s.contains('/')
+                || s.contains('\\')
+                || s.contains("..")
+                || s.contains('~')
+                || (s.len() >= 2
+                    && s.as_bytes()
                         .windows(2)
-                        .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':'));
-            if has_path_marker {
+                        .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':'))
+        };
+        let check_candidate = |cand: &str| -> bool {
+            if cand.starts_with('~') {
                 return false;
             }
-        }
-        let candidates: Vec<&str> = match arg.split_once('=') {
-            Some((lhs, rhs)) if lhs.starts_with('-') && !rhs.is_empty() => vec![rhs],
-            _ => vec![arg],
-        };
-        for cand in candidates {
+            let has_win_drive = cand.len() >= 2
+                && cand.as_bytes()[0].is_ascii_alphabetic()
+                && cand.as_bytes()[1] == b':';
+            #[cfg(not(windows))]
+            if has_win_drive || cand.starts_with('\\') {
+                return false;
+            }
             let looks_like_path = cand.starts_with('/')
                 || cand.starts_with('\\')
-                || cand.starts_with('~')
                 || cand == ".."
                 || cand.starts_with("../")
                 || cand.starts_with("..\\")
@@ -552,20 +547,90 @@ impl AgentPolicy {
                 || cand.starts_with(".\\")
                 || cand.contains('/')
                 || cand.contains('\\')
-                || (cand.len() >= 2
-                    && cand.as_bytes()[0].is_ascii_alphabetic()
-                    && cand.as_bytes()[1] == b':');
+                || has_win_drive;
             let is_symlink = std::fs::symlink_metadata(base_dir.join(cand))
                 .map(|m| m.file_type().is_symlink())
                 .unwrap_or(false);
-            if (looks_like_path || is_symlink)
-                && !resolve_path_strict(base_dir, Path::new(cand))
+            if looks_like_path || is_symlink {
+                resolve_path_strict(base_dir, Path::new(cand))
                     .is_some_and(|resolved| resolved.starts_with(&self.workspace_dir))
-            {
+            } else {
+                true
+            }
+        };
+
+        // 1. Option tokens without `=`:
+        //    - Reject any option carrying embedded path/traversal/home/drive
+        //      markers (e.g. `-C/etc`, `-f../secret`, `-o~/x`, `-IC:\Windows`)
+        //      as ambiguous attached short-option syntax.
+        //    - For multi-char single-dash tokens (e.g. `-fescape`, `-xfescape`),
+        //      validate every attached suffix so a workspace symlink operand
+        //      pointing outside the workspace cannot pass unchecked.
+        if arg.starts_with('-') && !arg.contains('=') {
+            let rest = arg.trim_start_matches('-');
+            if has_path_marker(rest) {
                 return false;
             }
+            if !arg.starts_with("--") && arg.len() > 2 {
+                let mut iter = arg[1..].char_indices();
+                let _ = iter.next(); // skip first short-option char
+                for (offset, _) in iter {
+                    let suffix = &arg[1 + offset..];
+                    if !check_candidate(suffix) {
+                        return false;
+                    }
+                }
+            }
+            return check_candidate(arg);
         }
-        true
+
+        // 2. Assignment tokens (`--flag=value`, `-f=value`, and bare
+        //    `key=value` operands like `if=/etc/passwd` or `of=escape_link`):
+        //    validate non-flag keys, any attached short-option suffixes, and
+        //    every value suffix after `=` (including nested `=`).
+        if let Some((lhs, rhs)) = arg.split_once('=') {
+            if let Some(stripped_lhs) = lhs.strip_prefix('-') {
+                if has_path_marker(stripped_lhs.trim_start_matches('-')) {
+                    return false;
+                }
+                if !lhs.starts_with("--") && lhs.len() > 2 {
+                    let mut iter = stripped_lhs.char_indices();
+                    let _ = iter.next();
+                    for (offset, _) in iter {
+                        let lhs_suffix = &lhs[1 + offset..];
+                        let full_suffix = &arg[1 + offset..];
+                        if !check_candidate(lhs_suffix) || !check_candidate(full_suffix) {
+                            return false;
+                        }
+                    }
+                }
+            } else {
+                if !lhs.is_empty() && !check_candidate(lhs) {
+                    return false;
+                }
+                if std::fs::symlink_metadata(base_dir.join(arg))
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false)
+                    && !check_candidate(arg)
+                {
+                    return false;
+                }
+            }
+            let mut rem = rhs;
+            loop {
+                if !rem.is_empty() && !check_candidate(rem) {
+                    return false;
+                }
+                match rem.split_once('=') {
+                    Some((_, next)) => rem = next,
+                    None => break,
+                }
+            }
+            return true;
+        }
+
+        // 3. Plain positional arguments.
+        check_candidate(arg)
     }
 
     fn shell_command_allowed(&self, base_dir: &Path, cmd_text: &str) -> bool {
@@ -2051,5 +2116,71 @@ while True:
         }
 
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attached_short_option_symlink_and_bare_assignment_operands_are_rejected() {
+        let root = std::env::temp_dir().join(format!(
+            "sokki-agent-shortopt-assign-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws = root.join("ws");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let ws_file = ws.join("note.md");
+        let ext_file = outside.join("secret.txt");
+        std::fs::write(&ws_file, "ok").unwrap();
+        std::fs::write(&ext_file, "secret").unwrap();
+        std::os::unix::fs::symlink(&outside, ws.join("escape_dir")).unwrap();
+        std::os::unix::fs::symlink(&ext_file, ws.join("escape_file")).unwrap();
+        std::os::unix::fs::symlink(&ws_file, ws.join("inside_link")).unwrap();
+
+        let policy = AgentPolicy::from_flags(&ws, &["ls", "dd"], None, None).unwrap();
+
+        for denied in [
+            "ls -fescape_dir",
+            "ls -xfescape_file",
+            "ls -Cescape_dir",
+            "dd if=/etc/passwd",
+            "dd if=../outside/secret.txt",
+            "dd if=~/secret.txt",
+            "dd if=escape_file",
+            "dd of=escape_dir",
+            "dd arg=nested=/etc/passwd",
+            "dd escape_file=value",
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": denied }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&req)),
+                "escaping attached short option or bare assignment must be rejected: {denied}"
+            );
+        }
+
+        for allowed in [
+            "ls -la",
+            "ls -finside_link",
+            "dd if=note.md of=out.md",
+            "dd if=inside_link",
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": allowed }),
+            );
+            assert!(
+                is_approved(&policy.evaluate(&req)),
+                "workspace-contained option or assignment should be approved: {allowed}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

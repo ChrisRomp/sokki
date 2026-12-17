@@ -23,7 +23,8 @@ Usage:
   sokki workflow waiting [--json]               What waits for approval
   sokki workflow new [--agent claude|codex|copilot] TEXT
                                                 Describe a workflow; the agent writes it into
-                                                hooks.toml (switched off) and tests it
+                                                hooks.toml (switched off) and validates it;
+                                                run sokki hooks test NAME before enabling it
 ";
 
 fn value<'a>(args: &'a [&str], flag: &str) -> Option<&'a str> {

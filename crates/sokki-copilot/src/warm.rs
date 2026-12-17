@@ -130,11 +130,16 @@ impl LiveClient {
             .unwrap_or_default()
     }
 
-    async fn stderr_summary(&self) -> String {
+    async fn stderr_cursor(&self) -> u64 {
+        let guard = self.guard.lock().await;
+        guard.as_ref().map(ChildGuard::stderr_cursor).unwrap_or(0)
+    }
+
+    async fn stderr_since(&self, cursor: u64) -> String {
         let guard = self.guard.lock().await;
         guard
             .as_ref()
-            .map(ChildGuard::stderr_summary)
+            .map(|g| g.stderr_since(cursor))
             .unwrap_or_default()
     }
 
@@ -459,41 +464,21 @@ async fn spawn_live(
     inner: &WarmInner,
     startup_timeout: Duration,
 ) -> Result<Arc<LiveClient>, CopilotError> {
-    let mut cancel_rx = inner.cancel_tx.subscribe();
+    let cancel_rx = inner.cancel_tx.subscribe();
     if *cancel_rx.borrow() || inner.closed.load(Ordering::Acquire) {
         return Err(CopilotError::new(
             FailureKind::Failed,
             "warm copilot client is closed",
         ));
     }
-    let mut spawn_fut = Box::pin(transport::spawn_client(
+    let (client, guard, work_dir, config_dir) = transport::spawn_client_cancellable(
         &inner.binary,
         false,
         startup_timeout,
         inner.env_path.as_deref(),
-    ));
-    let (client, guard, work_dir, config_dir) = tokio::select! {
-        res = &mut spawn_fut => res?,
-        _ = async {
-            loop {
-                if *cancel_rx.borrow() {
-                    break;
-                }
-                if cancel_rx.changed().await.is_err() {
-                    break;
-                }
-            }
-        } => {
-            // Dropping `spawn_fut` immediately drops any in-flight `ChildGuard`
-            // inside `spawn_client_with_options`, terminating its process tree
-            // and removing its scratch directory without waiting for STARTUP_TIMEOUT.
-            drop(spawn_fut);
-            return Err(CopilotError::new(
-                FailureKind::Failed,
-                "warm copilot client closed during startup",
-            ));
-        }
-    };
+        cancel_rx,
+    )
+    .await?;
     Ok(Arc::new(LiveClient {
         client,
         guard: AsyncMutex::new(Some(guard)),
@@ -610,6 +595,38 @@ async fn evict_if_same(inner: &Arc<WarmInner>, dead: &Arc<LiveClient>) {
     }
 }
 
+/// Classify an RPC error from the warm server, preferring the RPC error text
+/// itself and consulting only stderr lines emitted after `stderr_cursor` when
+/// they can be attributed to this turn (either the server exited or no other
+/// concurrent turn is active). This prevents stale stderr from earlier turns
+/// on the long-lived warm server from misclassifying later failures.
+async fn classify_turn_error(
+    live: &LiveClient,
+    raw: &str,
+    stderr_cursor: u64,
+    exited: bool,
+) -> CopilotError {
+    let raw_err = error::classify_error(raw, "");
+    if raw_err.failure != FailureKind::Failed {
+        return raw_err;
+    }
+    if exited {
+        // Give the stderr reader task a brief tick to drain final lines
+        // written right before the child exited.
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let attributable = exited || live.active.load(Ordering::SeqCst) <= 1;
+    if !attributable {
+        return raw_err;
+    }
+    let turn_stderr = live.stderr_since(stderr_cursor).await;
+    if turn_stderr.is_empty() {
+        raw_err
+    } else {
+        error::classify_error(raw, &turn_stderr)
+    }
+}
+
 async fn ask_async(
     inner: Arc<WarmInner>,
     system: &str,
@@ -643,6 +660,7 @@ async fn ask_async(
             );
         }
 
+        let create_stderr_cursor = live.stderr_cursor().await;
         let session_budget =
             remaining_or_timeout(deadline, "session creation timed out")?.min(STARTUP_TIMEOUT);
         let session =
@@ -650,9 +668,8 @@ async fn ask_async(
                 Ok(Ok(s)) => s,
                 Ok(Err(e)) => {
                     let raw = e.to_string();
-                    let stderr = live.stderr_summary().await;
                     let exited = live.has_exited().await;
-                    let err = error::classify_error(&raw, &stderr);
+                    let err = classify_turn_error(&live, &raw, create_stderr_cursor, exited).await;
                     let dead_transport = exited || is_transport_broken_error(&raw);
                     drop(active);
                     if dead_transport {
@@ -674,6 +691,7 @@ async fn ask_async(
                 }
             };
 
+        let send_stderr_cursor = live.stderr_cursor().await;
         let send_budget = remaining_or_timeout(deadline, "Copilot request timed out")?;
         let mut msg = MessageOptions::new(prompt);
         msg.wait_timeout = Some(send_budget);
@@ -695,9 +713,8 @@ async fn ask_async(
             }
             Ok(Err(e)) => {
                 let raw = e.to_string();
-                let stderr = live.stderr_summary().await;
                 let exited = live.has_exited().await;
-                let err = error::classify_error(&raw, &stderr);
+                let err = classify_turn_error(&live, &raw, send_stderr_cursor, exited).await;
                 let dead_transport = exited || is_transport_broken_error(&raw);
                 drop(active);
                 if dead_transport {
@@ -1648,5 +1665,196 @@ while True:
             warm.force_close(Duration::from_millis(200));
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn force_close_during_blocked_handshake_waits_for_exit_and_scratch_cleanup_with_zero_drain() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-warm-blocked-handshake-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta_file = dir.join("meta.json");
+        let bin = dir.join("mock-copilot-hang-handshake");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, time
+
+with open({meta_file:?}, "w", encoding="utf-8") as f:
+    json.dump({{"pid": os.getpid(), "cwd": os.getcwd()}}, f)
+
+# Block indefinitely before replying to the initial ping handshake.
+time.sleep(60)
+"#,
+            meta_file = meta_file.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+        warm.prime();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !meta_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(meta_file.exists(), "startup child never launched");
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+        let pid = meta["pid"].as_u64().unwrap() as u32;
+        let cwd = PathBuf::from(meta["cwd"].as_str().unwrap());
+        assert!(cwd.exists(), "scratch dir should exist during handshake");
+
+        // Call force_close with ZERO drain while startup handshake is blocked.
+        // Assert immediately (no polling/sleep) that the child is already reaped
+        // and its scratch directory is already removed when force_close returns.
+        warm.force_close(Duration::ZERO);
+        let still_alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
+        assert!(
+            !still_alive,
+            "force_close must reap cancelled startup child before returning (pid {pid} still alive)"
+        );
+        assert!(
+            !cwd.exists(),
+            "force_close must remove cancelled startup scratch dir before returning"
+        );
+        assert!(
+            !warm.has_live_process(),
+            "warm client must report no live process immediately after force_close"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prior_turn_stderr_does_not_misclassify_later_turn_or_suppress_dead_retry() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-warm-stale-stderr-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("fake-copilot-stale-stderr");
+        let spawns_file = dir.join("spawns.log");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys
+
+with open({spawns_file:?}, "a") as f:
+    f.write(f"{{os.getpid()}}\n")
+with open({spawns_file:?}, "r") as f:
+    spawn_num = len([line for line in f if line.strip()])
+
+def send(obj):
+    data = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(data)}}\r\n\r\n".encode("ascii") + data)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii", errors="ignore").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+creates = 0
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        creates += 1
+        if spawn_num == 1 and creates == 2:
+            # Die cleanly with NO stderr on turn 2.
+            sys.exit(1)
+        sid = params.get("sessionId") or f"s-{{creates}}"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        if spawn_num == 1 and creates == 1:
+            # Emit a transient rate-limit warning on stderr during turn 1.
+            sys.stderr.write("warning: 429 rate limit exceeded on previous probe\n")
+            sys.stderr.flush()
+            send({{"jsonrpc": "2.0", "id": mid, "result": {{
+                "aborted": False,
+                "messageId": "m1",
+                "response": {{
+                    "id": "e1",
+                    "timestamp": "2026-12-16T00:00:00Z",
+                    "type": "assistant.message",
+                    "data": {{"messageId": "m1", "content": "turn 1 ok"}},
+                }},
+            }}}})
+        else:
+            send({{"jsonrpc": "2.0", "id": mid, "result": {{
+                "aborted": False,
+                "messageId": "m2",
+                "response": {{
+                    "id": "e2",
+                    "timestamp": "2026-12-16T00:00:00Z",
+                    "type": "assistant.message",
+                    "data": {{"messageId": "m2", "content": "turn 2 recovered"}},
+                }},
+            }}}})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            spawns_file = spawns_file.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+        let first = warm
+            .ask("sys", "first", Duration::from_secs(10))
+            .expect("turn 1 should succeed");
+        assert_eq!(first.text, "turn 1 ok");
+        // Let async stderr reader ingest turn 1's rate-limit stderr line before turn 2.
+        std::thread::sleep(Duration::from_millis(50));
+
+        // Turn 2 dies cleanly on spawn #1's session.create with no new stderr.
+        // Stale rate-limit stderr from turn 1 must NOT misclassify turn 2 as Limit
+        // or block the transparent one-shot retry onto spawn #2.
+        let second = warm
+            .ask("sys", "second", Duration::from_secs(10))
+            .expect("turn 2 should retry on fresh server instead of inheriting turn 1 stderr");
+        assert_eq!(second.text, "turn 2 recovered");
+
+        let spawn_count = std::fs::read_to_string(&spawns_file)
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(spawn_count, 2, "expected fresh server respawn for turn 2");
+
+        warm.force_close(Duration::from_millis(200));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
