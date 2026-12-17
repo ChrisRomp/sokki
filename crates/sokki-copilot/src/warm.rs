@@ -130,19 +130,6 @@ impl LiveClient {
             .unwrap_or_default()
     }
 
-    async fn stderr_cursor(&self) -> u64 {
-        let guard = self.guard.lock().await;
-        guard.as_ref().map(ChildGuard::stderr_cursor).unwrap_or(0)
-    }
-
-    async fn stderr_since(&self, cursor: u64) -> String {
-        let guard = self.guard.lock().await;
-        guard
-            .as_ref()
-            .map(|g| g.stderr_since(cursor))
-            .unwrap_or_default()
-    }
-
     async fn has_exited(&self) -> bool {
         let mut guard = self.guard.lock().await;
         guard.as_mut().map(ChildGuard::has_exited).unwrap_or(true)
@@ -595,36 +582,18 @@ async fn evict_if_same(inner: &Arc<WarmInner>, dead: &Arc<LiveClient>) {
     }
 }
 
-/// Classify an RPC error from the warm server, preferring the RPC error text
-/// itself and consulting only stderr lines emitted after `stderr_cursor` when
-/// they can be attributed to this turn (either the server exited or no other
-/// concurrent turn is active). This prevents stale stderr from earlier turns
-/// on the long-lived warm server from misclassifying later failures.
-async fn classify_turn_error(
-    live: &LiveClient,
-    raw: &str,
-    stderr_cursor: u64,
-    exited: bool,
-) -> CopilotError {
-    let raw_err = error::classify_error(raw, "");
-    if raw_err.failure != FailureKind::Failed {
-        return raw_err;
-    }
-    if exited {
-        // Give the stderr reader task a brief tick to drain final lines
-        // written right before the child exited.
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    let attributable = exited || live.active.load(Ordering::SeqCst) <= 1;
-    if !attributable {
-        return raw_err;
-    }
-    let turn_stderr = live.stderr_since(stderr_cursor).await;
-    if turn_stderr.is_empty() {
-        raw_err
-    } else {
-        error::classify_error(raw, &turn_stderr)
-    }
+/// Classify an RPC error from the warm server strictly from the turn-correlated
+/// JSON-RPC error text.
+///
+/// A long-lived warm server multiplexes sequential and concurrent sessions over
+/// a single child process whose `stderr` pipe is unstructured and ingested
+/// asynchronously. Attributing shared process `stderr` to an individual turn
+/// risks cross-turn misclassification (both from delayed ingestion of a prior
+/// turn's warning and from overlapping concurrent turns) and can suppress
+/// dead-server recovery. Startup failures still inspect `stderr` in
+/// `transport::spawn_client_cancellable`, where the child has a single owner.
+fn classify_turn_rpc_error(raw: &str) -> CopilotError {
+    error::classify_error(raw, "")
 }
 
 async fn ask_async(
@@ -660,7 +629,6 @@ async fn ask_async(
             );
         }
 
-        let create_stderr_cursor = live.stderr_cursor().await;
         let session_budget =
             remaining_or_timeout(deadline, "session creation timed out")?.min(STARTUP_TIMEOUT);
         let session =
@@ -669,7 +637,7 @@ async fn ask_async(
                 Ok(Err(e)) => {
                     let raw = e.to_string();
                     let exited = live.has_exited().await;
-                    let err = classify_turn_error(&live, &raw, create_stderr_cursor, exited).await;
+                    let err = classify_turn_rpc_error(&raw);
                     let dead_transport = exited || is_transport_broken_error(&raw);
                     drop(active);
                     if dead_transport {
@@ -691,7 +659,6 @@ async fn ask_async(
                 }
             };
 
-        let send_stderr_cursor = live.stderr_cursor().await;
         let send_budget = remaining_or_timeout(deadline, "Copilot request timed out")?;
         let mut msg = MessageOptions::new(prompt);
         msg.wait_timeout = Some(send_budget);
@@ -714,7 +681,7 @@ async fn ask_async(
             Ok(Err(e)) => {
                 let raw = e.to_string();
                 let exited = live.has_exited().await;
-                let err = classify_turn_error(&live, &raw, send_stderr_cursor, exited).await;
+                let err = classify_turn_rpc_error(&raw);
                 let dead_transport = exited || is_transport_broken_error(&raw);
                 drop(active);
                 if dead_transport {
@@ -1592,16 +1559,14 @@ while True:
         send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
     elif method == "session.create":
         if spawn_num == 1 and {fail_on:?} == "session.create":
-            sys.stderr.write("not authenticated: please run copilot login\n")
-            sys.stderr.flush()
-            sys.exit(1)
+            send({{"jsonrpc": "2.0", "id": mid, "error": {{"code": -32000, "message": "not authenticated: connection closed"}}}})
+            os._exit(1)
         sid = params.get("sessionId") or "s-1"
         send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
     elif method == "session.sendAndWait":
         if spawn_num == 1 and {fail_on:?} == "session.sendAndWait":
-            sys.stderr.write("not authenticated: please run copilot login\n")
-            sys.stderr.flush()
-            sys.exit(1)
+            send({{"jsonrpc": "2.0", "id": mid, "error": {{"code": -32000, "message": "not authenticated: connection closed"}}}})
+            os._exit(1)
         send({{
             "jsonrpc": "2.0",
             "id": mid,
@@ -1627,8 +1592,8 @@ while True:
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
             let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
-            // First ask: server dies with auth stderr. Must return LoggedOut (not retry automatically)
-            // AND must evict the dead server.
+            // First ask: server returns a turn-correlated auth RPC error and exits.
+            // Must return LoggedOut (not retry automatically) AND evict the dead server.
             let first = warm.ask("sys", "first", Duration::from_secs(10));
             let err = first.expect_err("first ask must fail with LoggedOut");
             assert_eq!(
@@ -1736,11 +1701,11 @@ time.sleep(60)
 
     #[cfg(unix)]
     #[test]
-    fn prior_turn_stderr_does_not_misclassify_later_turn_or_suppress_dead_retry() {
+    fn delayed_prior_turn_stderr_does_not_misclassify_later_turn_or_suppress_dead_retry() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "sokki-warm-stale-stderr-{}-{}",
+            "sokki-warm-delayed-stderr-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1748,9 +1713,16 @@ time.sleep(60)
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let bin = dir.join("fake-copilot-stale-stderr");
+        let bin = dir.join("fake-copilot-delayed-stderr");
         let spawns_file = dir.join("spawns.log");
 
+        // Deterministic delayed-ingestion simulation (zero fixed sleeps):
+        // Turn 1 returns its JSON-RPC success response without flushing stderr yet.
+        // When Turn 2's `session.create` arrives on spawn #1, the server writes the
+        // delayed Turn 1 rate-limit warning to stderr right before dying. Because
+        // turn classification uses turn-correlated RPC diagnostics rather than
+        // shared process stderr, Turn 2 must NOT be misclassified as Limit and must
+        // transparently retry on spawn #2.
         let script = format!(
             r#"#!/usr/bin/env python3
 import json, os, sys
@@ -1793,36 +1765,25 @@ while True:
     elif method == "session.create":
         creates += 1
         if spawn_num == 1 and creates == 2:
-            # Die cleanly with NO stderr on turn 2.
-            sys.exit(1)
+            # Deterministically deliver Turn 1's delayed stderr warning AFTER
+            # Turn 2 has already started its RPC, then crash the transport.
+            sys.stderr.write("warning: 429 rate limit exceeded on previous probe\n")
+            sys.stderr.flush()
+            os._exit(1)
         sid = params.get("sessionId") or f"s-{{creates}}"
         send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
     elif method == "session.sendAndWait":
-        if spawn_num == 1 and creates == 1:
-            # Emit a transient rate-limit warning on stderr during turn 1.
-            sys.stderr.write("warning: 429 rate limit exceeded on previous probe\n")
-            sys.stderr.flush()
-            send({{"jsonrpc": "2.0", "id": mid, "result": {{
-                "aborted": False,
-                "messageId": "m1",
-                "response": {{
-                    "id": "e1",
-                    "timestamp": "2026-12-16T00:00:00Z",
-                    "type": "assistant.message",
-                    "data": {{"messageId": "m1", "content": "turn 1 ok"}},
-                }},
-            }}}})
-        else:
-            send({{"jsonrpc": "2.0", "id": mid, "result": {{
-                "aborted": False,
-                "messageId": "m2",
-                "response": {{
-                    "id": "e2",
-                    "timestamp": "2026-12-16T00:00:00Z",
-                    "type": "assistant.message",
-                    "data": {{"messageId": "m2", "content": "turn 2 recovered"}},
-                }},
-            }}}})
+        text = "turn 1 ok" if (spawn_num == 1 and creates == 1) else "turn 2 recovered"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{
+            "aborted": False,
+            "messageId": f"m-{{creates}}",
+            "response": {{
+                "id": f"e-{{creates}}",
+                "timestamp": "2026-12-16T00:00:00Z",
+                "type": "assistant.message",
+                "data": {{"messageId": f"m-{{creates}}", "content": text}},
+            }},
+        }}}})
     elif mid is not None:
         send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
 "#,
@@ -1837,15 +1798,10 @@ while True:
             .ask("sys", "first", Duration::from_secs(10))
             .expect("turn 1 should succeed");
         assert_eq!(first.text, "turn 1 ok");
-        // Let async stderr reader ingest turn 1's rate-limit stderr line before turn 2.
-        std::thread::sleep(Duration::from_millis(50));
 
-        // Turn 2 dies cleanly on spawn #1's session.create with no new stderr.
-        // Stale rate-limit stderr from turn 1 must NOT misclassify turn 2 as Limit
-        // or block the transparent one-shot retry onto spawn #2.
         let second = warm
             .ask("sys", "second", Duration::from_secs(10))
-            .expect("turn 2 should retry on fresh server instead of inheriting turn 1 stderr");
+            .expect("turn 2 should retry on fresh server instead of inheriting delayed stderr");
         assert_eq!(second.text, "turn 2 recovered");
 
         let spawn_count = std::fs::read_to_string(&spawns_file)
@@ -1853,6 +1809,185 @@ while True:
             .lines()
             .count();
         assert_eq!(spawn_count, 2, "expected fresh server respawn for turn 2");
+
+        warm.force_close(Duration::from_millis(200));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_turn_stderr_never_misclassifies_other_turns_while_overlapping_or_exiting() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-warm-concurrent-stderr-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("fake-copilot-concurrent-stderr");
+        let spawns_file = dir.join("spawns.log");
+        let release_b = dir.join("release_b.flag");
+
+        // Subcase A (spawn 1, prompts "overlap-a" & "overlap-b"):
+        //   Both turns enter `session.sendAndWait` concurrently. The server emits
+        //   a 429 rate-limit warning on stderr and succeeds "overlap-a" first.
+        //   Only after the caller confirms "overlap-a" has finished (so active == 1)
+        //   and writes `release_b`, the server returns a generic RPC error to
+        //   "overlap-b". "overlap-b" must classify as Failed (NOT Limit).
+        // Subcase B (spawn 1, prompts "exit-a" & "exit-b"):
+        //   Both turns enter `session.sendAndWait` concurrently. The server emits
+        //   a 429 rate-limit warning on stderr and exits immediately while both
+        //   turns are active. Both must classify as Failed (NOT Limit), evict the
+        //   dead server, and a follow-up turn must spawn #2 and succeed.
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys, threading, time
+
+with open({spawns_file:?}, "a") as f:
+    f.write(f"{{os.getpid()}}\n")
+with open({spawns_file:?}, "r") as f:
+    spawn_num = len([line for line in f if line.strip()])
+
+release_b = {release_b:?}
+send_lock = threading.Lock()
+state_lock = threading.Lock()
+pending = {{}}
+
+def send(obj):
+    data = json.dumps(obj).encode("utf-8")
+    frame = f"Content-Length: {{len(data)}}\r\n\r\n".encode("ascii") + data
+    with send_lock:
+        sys.stdout.buffer.write(frame)
+        sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii", errors="ignore").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+def ok_resp(mid, text):
+    send({{"jsonrpc": "2.0", "id": mid, "result": {{
+        "aborted": False,
+        "messageId": f"m-{{mid}}",
+        "response": {{
+            "id": f"e-{{mid}}",
+            "timestamp": "2026-12-16T00:00:00Z",
+            "type": "assistant.message",
+            "data": {{"messageId": f"m-{{mid}}", "content": text}},
+        }},
+    }}}})
+
+def finish_overlap_b(mid_b):
+    deadline = time.monotonic() + 10.0
+    while not os.path.exists(release_b) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    send({{"jsonrpc": "2.0", "id": mid_b, "error": {{"code": -32000, "message": "internal server error"}}}})
+
+creates = 0
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        creates += 1
+        sid = params.get("sessionId") or f"s-{{creates}}"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        prompt = params.get("prompt") or ""
+        if spawn_num == 1 and prompt in ("overlap-a", "overlap-b"):
+            with state_lock:
+                pending[prompt] = mid
+                if "overlap-a" in pending and "overlap-b" in pending:
+                    mid_a = pending.pop("overlap-a")
+                    mid_b = pending.pop("overlap-b")
+                    sys.stderr.write("warning: 429 rate limit exceeded on overlapping turn A\n")
+                    sys.stderr.flush()
+                    ok_resp(mid_a, "overlap A ok")
+                    threading.Thread(target=finish_overlap_b, args=(mid_b,), daemon=True).start()
+        elif spawn_num == 1 and prompt in ("exit-a", "exit-b"):
+            with state_lock:
+                pending[prompt] = mid
+                if "exit-a" in pending and "exit-b" in pending:
+                    sys.stderr.write("warning: 429 rate limit exceeded right before exit\n")
+                    sys.stderr.flush()
+                    os._exit(1)
+        else:
+            ok_resp(mid, f"recovered:{{prompt}}")
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+            spawns_file = spawns_file.to_string_lossy().as_ref(),
+            release_b = release_b.to_string_lossy().as_ref(),
+            proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+
+        // Subcase A: overlapping turn A emits 429 stderr and completes before turn B fails.
+        let (res_a, res_b) = std::thread::scope(|s| {
+            let h_a = s.spawn(|| warm.ask("sys", "overlap-a", Duration::from_secs(10)));
+            let h_b = s.spawn(|| warm.ask("sys", "overlap-b", Duration::from_secs(10)));
+            let a = h_a.join().unwrap();
+            // Confirm turn A has returned (active count dropped to 1) before releasing turn B.
+            assert_eq!(a.as_ref().unwrap().text, "overlap A ok");
+            std::fs::write(&release_b, "go").unwrap();
+            let b = h_b.join().unwrap();
+            (a, b)
+        });
+        assert!(res_a.is_ok());
+        let err_b = res_b.expect_err("overlap-b must fail with RPC error");
+        assert_eq!(
+            err_b.failure,
+            FailureKind::Failed,
+            "overlapping turn A's stderr must not misclassify turn B as Limit: {err_b:?}"
+        );
+
+        // Subcase B: server emits 429 stderr and exits while both exit-a and exit-b are active.
+        let (exit_a, exit_b) = std::thread::scope(|s| {
+            let h_a = s.spawn(|| warm.ask("sys", "exit-a", Duration::from_secs(10)));
+            let h_b = s.spawn(|| warm.ask("sys", "exit-b", Duration::from_secs(10)));
+            (h_a.join().unwrap(), h_b.join().unwrap())
+        });
+        for (label, res) in [("exit-a", exit_a), ("exit-b", exit_b)] {
+            let err = res.expect_err("exiting server must fail active concurrent turn");
+            assert_eq!(
+                err.failure,
+                FailureKind::Failed,
+                "{label}: unattributed stderr on concurrent exit must not misclassify as Limit: {err:?}"
+            );
+        }
+
+        // Dead server was evicted; next turn spawns server #2 and succeeds.
+        let after = warm
+            .ask("sys", "after-crash", Duration::from_secs(10))
+            .expect("post-crash turn should respawn warm server");
+        assert_eq!(after.text, "recovered:after-crash");
+        let spawn_count = std::fs::read_to_string(&spawns_file)
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(spawn_count, 2, "expected fresh server respawn after crash");
 
         warm.force_close(Duration::from_millis(200));
         let _ = std::fs::remove_dir_all(&dir);

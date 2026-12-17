@@ -37,42 +37,6 @@ pub fn spawn_args() -> Vec<OsString> {
     .collect()
 }
 
-struct StderrRing {
-    next_seq: u64,
-    lines: VecDeque<(u64, String)>,
-}
-
-impl StderrRing {
-    fn new() -> Self {
-        Self {
-            next_seq: 0,
-            lines: VecDeque::with_capacity(STDERR_RING_LIMIT),
-        }
-    }
-
-    fn push(&mut self, line: String) {
-        let seq = self.next_seq;
-        self.next_seq = self.next_seq.saturating_add(1);
-        if self.lines.len() >= STDERR_RING_LIMIT {
-            self.lines.pop_front();
-        }
-        self.lines.push_back((seq, line));
-    }
-
-    fn cursor(&self) -> u64 {
-        self.next_seq
-    }
-
-    fn since(&self, cursor: u64) -> String {
-        self.lines
-            .iter()
-            .filter(|(seq, _)| *seq >= cursor)
-            .map(|(_, line)| line.as_str())
-            .collect::<Vec<_>>()
-            .join(" | ")
-    }
-}
-
 /// Owned child process and ephemeral working directory.
 ///
 /// Dropping this guard terminates the entire child process group/tree if still
@@ -82,31 +46,20 @@ pub struct ChildGuard {
     #[cfg(windows)]
     job: Option<win_job::WinJob>,
     temp_dir: Option<PathBuf>,
-    stderr_tail: Arc<Mutex<StderrRing>>,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl ChildGuard {
-    /// Current stderr sequence watermark. Pass the returned cursor to
-    /// [`stderr_since`](Self::stderr_since) to inspect only lines written after
-    /// this point (avoiding stale lines from earlier turns on a warm server).
-    pub fn stderr_cursor(&self) -> u64 {
-        self.stderr_tail
-            .lock()
-            .map(|ring| ring.cursor())
-            .unwrap_or(0)
-    }
-
-    /// Return stderr lines recorded at or after `cursor`.
-    pub fn stderr_since(&self, cursor: u64) -> String {
+    /// Return the last few lines written to stderr by the child process.
+    ///
+    /// Intended for single-owner child lifetimes (one-shot calls and warm-server
+    /// startup handshakes before any turn runs). Multi-turn warm servers must
+    /// not attribute process-wide stderr to individual turns.
+    pub fn stderr_summary(&self) -> String {
         let Ok(ring) = self.stderr_tail.lock() else {
             return String::new();
         };
-        ring.since(cursor)
-    }
-
-    /// Return the last few lines written to stderr by the child process.
-    pub fn stderr_summary(&self) -> String {
-        self.stderr_since(0)
+        ring.iter().cloned().collect::<Vec<_>>().join(" | ")
     }
 
     /// Returns `true` if the underlying child process has exited (or was
@@ -745,7 +698,7 @@ async fn spawn_client_inner(
     };
     let stderr = child.stderr.take();
 
-    let stderr_tail = Arc::new(Mutex::new(StderrRing::new()));
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_LIMIT)));
     if let Some(stderr) = stderr {
         let tail = Arc::clone(&stderr_tail);
         tokio::spawn(async move {
@@ -756,8 +709,11 @@ async fn spawn_client_inner(
                     continue;
                 }
                 log::debug!("copilot stderr: {trimmed}");
-                if let Ok(mut guard) = tail.lock() {
-                    guard.push(trimmed.to_string());
+                if let Ok(mut ring) = tail.lock() {
+                    if ring.len() >= STDERR_RING_LIMIT {
+                        ring.pop_front();
+                    }
+                    ring.push_back(trimmed.to_string());
                 }
             }
         });
