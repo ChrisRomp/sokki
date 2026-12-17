@@ -389,10 +389,11 @@ Measured on a made-up meeting with two tasks (2 Dec 2026): Claude Code
 
 ### "Neuer Workflow"
 
-The panel on the right: the person describes a workflow, their Claude Code
-or Codex writes it into hooks.toml **switched off**, with its script next
-to it, tries it with `sokki hooks test NAME`, and answers with a card
-(when, then, the test, where data goes). The person switches it on. The
+The panel on the right: the person describes a workflow, their Claude Code,
+Codex, or GitHub Copilot writes it into hooks.toml **switched off**, with its
+script next to it, validates `hooks.toml` with `sokki hooks list`, and answers
+with a card (when, then, how to test it with `sokki hooks test NAME`, where
+data goes). The person tests and switches it on. The
 agent may change only the hook it added, never others and never
 `sokki-tasks`; Sokki checks the card against the file and switches the hook
 off again if the agent left it on (`sokki_engine::workflows::chat`). It

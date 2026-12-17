@@ -250,3 +250,140 @@ test("when Claude is installed but signed out and Copilot is signed in, enabling
   await expect(page.getByText(/is not installed on this Mac/)).toHaveCount(0);
   await expect(page.getByLabel("CLI for dictation cleanup")).toHaveCount(0);
 });
+
+test("useFoundClis ignores stale find_llm_clis responses after refreshKey changes", async ({
+  page,
+}) => {
+  // Simulate an older find_llm_clis IPC call resolving AFTER a newer one
+  // triggered by changing `meetings.cli_path` (which updates `refreshKey`).
+  await page.addInitScript(() => {
+    const g = window as unknown as {
+      __deferredFinds?: Array<(value: unknown) => void>;
+      __customCliPath?: string;
+      __origInvoke?: (cmd: string, args?: unknown) => Promise<unknown>;
+    };
+    g.__deferredFinds = [];
+    g.__customCliPath = "";
+    const installWrap = () => {
+      const ti = (
+        window as unknown as {
+          __TAURI_INTERNALS__?: {
+            invoke: (cmd: string, args?: unknown) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      if (!ti || g.__origInvoke) return;
+      g.__origInvoke = ti.invoke;
+      ti.invoke = async (cmd: string, args?: unknown) => {
+        if (cmd === "find_llm_clis") {
+          return new Promise((resolve) => {
+            g.__deferredFinds!.push(resolve);
+          });
+        }
+        const res = await g.__origInvoke!(cmd, args);
+        if (
+          cmd === "get_app_settings" &&
+          g.__customCliPath &&
+          res &&
+          typeof res === "object"
+        ) {
+          const r = res as { meetings?: Record<string, unknown> };
+          return {
+            ...r,
+            meetings: {
+              ...(r.meetings ?? {}),
+              llm_provider: "copilot_cli",
+              cli_path: g.__customCliPath,
+            },
+          };
+        }
+        return res;
+      };
+    };
+    const timer = setInterval(() => {
+      if (
+        (window as unknown as { __TAURI_INTERNALS__?: unknown })
+          .__TAURI_INTERNALS__
+      ) {
+        installWrap();
+        clearInterval(timer);
+      }
+    }, 1);
+  });
+
+  await open(page, {
+    lang: "en",
+    theme: "dark",
+    section: "settings",
+    appSettings: {
+      dictation_cleanup_cli: true,
+      dictation_cleanup_cli_provider: "copilot_cli",
+    },
+    extra: {
+      find_llm_clis: [COPILOT],
+    },
+  });
+
+  // Wait for initial Settings mount discovery scans to be in flight.
+  await expect(page.getByText("Clean up dictations")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __deferredFinds?: unknown[] }).__deferredFinds
+            ?.length ?? 0,
+      ),
+    )
+    .toBeGreaterThanOrEqual(1);
+  const initialCount = await page.evaluate(
+    () =>
+      (window as unknown as { __deferredFinds: unknown[] }).__deferredFinds
+        .length,
+  );
+
+  // Update `meetings.cli_path` and emit `settings-changed`, bumping
+  // `DictationCleanupCli`'s `refreshKey` while the earlier scan is still
+  // pending.
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __customCliPath: string;
+      __emit: (event: string, payload: unknown) => void;
+    };
+    w.__customCliPath = "/custom/bin/copilot";
+    w.__emit("settings-changed", { setting: "meetings" });
+  });
+
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __deferredFinds?: unknown[] }).__deferredFinds
+            ?.length ?? 0,
+      ),
+    )
+    .toBeGreaterThan(initialCount);
+
+  // Resolve the NEWER scan (triggered by refreshKey) first with Copilot
+  // installed, then resolve every OLDER scan last with [] (uninstalled).
+  // The stale [] response must be ignored so the UI stays on Copilot.
+  await page.evaluate(
+    ({ copilot, count }) => {
+      const list = (
+        window as unknown as {
+          __deferredFinds: Array<(value: unknown) => void>;
+        }
+      ).__deferredFinds;
+      for (let i = count; i < list.length; i++) {
+        list[i]([copilot]);
+      }
+      for (let i = 0; i < count; i++) {
+        list[i]([]);
+      }
+    },
+    { copilot: COPILOT, count: initialCount },
+  );
+
+  await expect(page.getByText("Clean up with GitHub Copilot")).toBeVisible();
+  await expect(page.getByText(/goes to GitHub/)).toBeVisible();
+  await expect(page.getByText(/is not installed on this Mac/)).toHaveCount(0);
+});

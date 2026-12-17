@@ -232,6 +232,26 @@ impl WarmClient {
         }
     }
 
+    /// Create a warm client handle that starts permanently closed and never
+    /// spawns a subprocess. Used by callers whose shutdown gate has already
+    /// closed (e.g. during synchronous app-exit teardown).
+    pub fn new_closed(binary: impl Into<PathBuf>, model: impl Into<String>) -> Self {
+        let (cancel_tx, _) = watch::channel(true);
+        Self {
+            inner: Arc::new(WarmInner {
+                binary: binary.into(),
+                model: model.into(),
+                env_path: None,
+                idle_ttl: DEFAULT_IDLE_TTL,
+                closed: AtomicBool::new(true),
+                cancel_tx,
+                state: AsyncMutex::new(None),
+                retired: StdMutex::new(Vec::new()),
+                reaper_running: AtomicBool::new(false),
+            }),
+        }
+    }
+
     /// Start the `copilot --server --stdio` subprocess in the background if it
     /// is not already running. Non-blocking and idempotent.
     pub fn prime(&self) {
@@ -321,16 +341,18 @@ impl WarmClient {
         };
         let inner = Arc::clone(&self.inner);
         rt.block_on(async move {
+            let deadline = Instant::now() + drain;
             let mut clients = Vec::new();
             // Acquiring `state` waits for any in-flight `spawn_live` (which
-            // reacts to `cancel_tx` immediately and drops its ChildGuard) or
-            // any concurrent retirement publishing into `retired`.
-            let lock_wait = drain.max(Duration::from_millis(250));
-            if let Ok(mut slot) = tokio::time::timeout(lock_wait, inner.state.lock()).await {
-                if let Some(live) = inner.take_and_retire_locked(&mut slot) {
-                    clients.push(live);
-                }
+            // reacts to `cancel_tx` immediately, drops its ChildGuard, and
+            // cleans up its process tree + scratch dir) or any concurrent
+            // retirement publishing into `retired`. Never return before
+            // startup acknowledges cancellation and finishes cleanup.
+            let mut slot = inner.state.lock().await;
+            if let Some(live) = inner.take_and_retire_locked(&mut slot) {
+                clients.push(live);
             }
+            drop(slot);
             for live in inner.snapshot_retired() {
                 if !clients.iter().any(|existing| Arc::ptr_eq(existing, &live)) {
                     clients.push(live);
@@ -339,7 +361,6 @@ impl WarmClient {
             for live in &clients {
                 live.retiring.store(true, Ordering::SeqCst);
             }
-            let deadline = Instant::now() + drain;
             while clients.iter().any(|c| c.active.load(Ordering::SeqCst) > 0)
                 && Instant::now() < deadline
             {
@@ -634,9 +655,9 @@ async fn ask_async(
                     let err = error::classify_error(&raw, &stderr);
                     let dead_transport = exited || is_transport_broken_error(&raw);
                     drop(active);
-                    if dead_transport && err.failure == FailureKind::Failed {
+                    if dead_transport {
                         evict_if_same(&inner, &live).await;
-                        if was_warm && !retried_after_dead {
+                        if err.failure == FailureKind::Failed && was_warm && !retried_after_dead {
                             retried_after_dead = true;
                             continue;
                         }
@@ -679,7 +700,7 @@ async fn ask_async(
                 let err = error::classify_error(&raw, &stderr);
                 let dead_transport = exited || is_transport_broken_error(&raw);
                 drop(active);
-                if dead_transport && err.failure == FailureKind::Failed {
+                if dead_transport {
                     evict_if_same(&inner, &live).await;
                 }
                 return Err(err);
@@ -1493,5 +1514,139 @@ while True:
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dead_transport_with_classified_auth_error_still_evicts_on_create_and_send() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for fail_on in ["session.create", "session.sendAndWait"] {
+            let dir = std::env::temp_dir().join(format!(
+                "sokki-warm-dead-auth-{}-{}-{}",
+                fail_on.replace('.', "-"),
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let bin = dir.join("fake-copilot-dead-auth");
+            let spawns_file = dir.join("spawns.log");
+
+            let script = format!(
+                r#"#!/usr/bin/env python3
+import json, os, sys
+
+with open({spawns_file:?}, "a") as f:
+    f.write(f"{{os.getpid()}}\n")
+with open({spawns_file:?}, "r") as f:
+    spawn_num = len([line for line in f if line.strip()])
+
+def send(obj):
+    data = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(data)}}\r\n\r\n".encode("ascii") + data)
+    sys.stdout.buffer.flush()
+
+def recv():
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii", errors="ignore").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+while True:
+    msg = recv()
+    if msg is None:
+        break
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {{}}
+    if method == "ping":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"message": "pong", "timestamp": 0, "protocolVersion": {proto}}}}})
+    elif method == "connect":
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "protocolVersion": {proto}, "version": "1.0.128-mock"}}}})
+    elif method == "session.create":
+        if spawn_num == 1 and {fail_on:?} == "session.create":
+            sys.stderr.write("not authenticated: please run copilot login\n")
+            sys.stderr.flush()
+            sys.exit(1)
+        sid = params.get("sessionId") or "s-1"
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"sessionId": sid}}}})
+    elif method == "session.sendAndWait":
+        if spawn_num == 1 and {fail_on:?} == "session.sendAndWait":
+            sys.stderr.write("not authenticated: please run copilot login\n")
+            sys.stderr.flush()
+            sys.exit(1)
+        send({{
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {{
+                "aborted": False,
+                "messageId": "m1",
+                "response": {{
+                    "id": "e1",
+                    "timestamp": "2026-12-16T00:00:00Z",
+                    "type": "assistant.message",
+                    "data": {{"messageId": "m1", "content": "recovered ok"}},
+                }},
+            }},
+        }})
+    elif mid is not None:
+        send({{"jsonrpc": "2.0", "id": mid, "result": {{"ok": True, "success": True}}}})
+"#,
+                spawns_file = spawns_file.to_string_lossy().as_ref(),
+                fail_on = fail_on,
+                proto = copilot_sdk::SDK_PROTOCOL_VERSION,
+            );
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let warm = WarmClient::new(&bin, "", None, Duration::from_secs(30));
+            // First ask: server dies with auth stderr. Must return LoggedOut (not retry automatically)
+            // AND must evict the dead server.
+            let first = warm.ask("sys", "first", Duration::from_secs(10));
+            let err = first.expect_err("first ask must fail with LoggedOut");
+            assert_eq!(
+                err.failure,
+                FailureKind::LoggedOut,
+                "{fail_on}: expected LoggedOut classification, got {err:?}"
+            );
+            let spawns_after_first = std::fs::read_to_string(&spawns_file)
+                .unwrap()
+                .lines()
+                .count();
+            assert_eq!(
+                spawns_after_first, 1,
+                "{fail_on}: Auth failure must NOT trigger automatic retry"
+            );
+
+            // Second ask: because the dead server was evicted, this must spawn a fresh
+            // server (spawn #2) and succeed instead of reusing the dead transport.
+            let second = warm
+                .ask("sys", "second", Duration::from_secs(10))
+                .unwrap_or_else(|e| {
+                    panic!("{fail_on}: second ask should spawn fresh server: {e:?}")
+                });
+            assert_eq!(second.text, "recovered ok");
+            let spawns_after_second = std::fs::read_to_string(&spawns_file)
+                .unwrap()
+                .lines()
+                .count();
+            assert_eq!(
+                spawns_after_second, 2,
+                "{fail_on}: dead server must have been evicted so second ask spawns fresh server"
+            );
+
+            warm.force_close(Duration::from_millis(200));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

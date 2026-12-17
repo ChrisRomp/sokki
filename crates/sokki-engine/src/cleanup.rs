@@ -1124,6 +1124,9 @@ struct CopilotPool {
     /// still be draining an active turn. Retained until their subprocess exits
     /// so `stop_copilot_sync()` can force-close them before app exit.
     retiring: Vec<Arc<cli_llm::WarmCopilot>>,
+    /// Set by `stop_copilot_sync()` on app exit so late concurrent callers
+    /// cannot install or prime a fresh subprocess after synchronous teardown.
+    closed: bool,
 }
 
 /// Keeps the cleanup model's server running while dictations need it, and
@@ -1168,6 +1171,12 @@ impl Engine {
     pub fn warm_copilot(&self, binary: &std::path::Path, model: &str) -> Arc<cli_llm::WarmCopilot> {
         let model = model.trim();
         let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+        if pool.closed {
+            return Arc::new(cli_llm::WarmCopilot::new_closed(
+                binary.to_path_buf(),
+                model.to_string(),
+            ));
+        }
         pool.retiring.retain(|w| w.has_live_process());
         if let Some((b, m, warm)) = pool.current.as_ref() {
             if b == binary && m == model {
@@ -1214,12 +1223,14 @@ impl Engine {
         }
     }
 
-    /// Synchronously stops every live or retiring warm GitHub Copilot server
-    /// and waits for every child process tree and scratch directory to clean
-    /// up. Use on app exit.
+    /// Synchronously stops every live or retiring warm GitHub Copilot server,
+    /// permanently closes the pool against new acquisitions, and waits for
+    /// every child process tree and scratch directory to clean up. Use on app
+    /// exit.
     pub fn stop_copilot_sync(&self) {
         let handles = {
             let mut pool = self.copilot.lock().unwrap_or_else(|e| e.into_inner());
+            pool.closed = true;
             let mut all = std::mem::take(&mut pool.retiring);
             if let Some((_, _, cur)) = pool.current.take() {
                 all.push(cur);
@@ -2430,6 +2441,52 @@ while True:
         );
         let res = req.join().unwrap();
         assert!(res.is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warm_copilot_after_stop_copilot_sync_rejects_and_spawns_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sokki-cleanup-closed-pool-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("fake-copilot-closed");
+        let spawn_marker = dir.join("spawned.txt");
+        let script = format!(
+            "#!/bin/sh\necho spawned >> {:?}\nexit 1\n",
+            spawn_marker.to_string_lossy().as_ref(),
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let engine = Engine::new(llm::CLEANUP_MODEL, Duration::from_secs(30));
+        engine.stop_copilot_sync();
+
+        let warm = engine.warm_copilot(&bin, "gpt-5-mini");
+        warm.prime();
+        let res = engine.ask_copilot(&bin, "gpt-5-mini", "sys", "hi", Duration::from_secs(5));
+        assert!(
+            res.is_err(),
+            "ask_copilot after stop_copilot_sync must fail"
+        );
+        assert!(
+            !warm.has_live_process(),
+            "handle returned after stop_copilot_sync must stay closed"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !spawn_marker.exists(),
+            "pool closed by stop_copilot_sync must never spawn a subprocess"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

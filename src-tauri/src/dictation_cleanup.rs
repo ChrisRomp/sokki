@@ -854,7 +854,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn writing_mode_copilot_reuses_warm_server_and_surfaces_auth_and_limit_errors() {
-        use super::{ask_cli_for_writing, shutdown_on_exit, warm_cli_for_writing, writing_cli};
+        use super::{ask_cli_for_writing, warm_cli_for_writing, writing_cli, ENGINE};
         use crate::settings::AppSettings;
         use meeting_core::cli_llm::{clear_limit, CliError, CliFailure, CliKind};
         use sokki_engine::cleanup::CliCleanup;
@@ -916,7 +916,7 @@ mod tests {
             !r2.contains("first draft"),
             "second turn must not bleed context from first: {r2}"
         );
-        shutdown_on_exit();
+        ENGINE.stop_copilot();
 
         let log = std::fs::read_to_string(&log_file).unwrap_or_default();
         let spawns = log.lines().filter(|l| l.contains("--server")).count();
@@ -939,7 +939,7 @@ mod tests {
             .expect("expected CliError for logged_out");
         assert_eq!(cli_err.kind, CliKind::Copilot);
         assert_eq!(cli_err.failure, CliFailure::LoggedOut);
-        shutdown_on_exit();
+        ENGINE.stop_copilot();
 
         // 4. Limit surfaces as CliFailure::Limit.
         std::fs::write(&mode_file, "limit").unwrap();
@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(cli_err.kind, CliKind::Copilot);
         assert_eq!(cli_err.failure, CliFailure::Limit);
 
-        shutdown_on_exit();
+        ENGINE.stop_copilot();
         clear_limit(&bin);
         let _ = std::fs::remove_dir_all(&dir);
     }

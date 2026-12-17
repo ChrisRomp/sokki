@@ -1,8 +1,8 @@
 //! "Neuer Workflow": the person describes what Sokki should do, their own
-//! Claude Code or Codex writes it as a hook in hooks.toml (switched off),
-//! tries it with `sokki hooks test`, and answers with a card. The person
-//! switches it on (design E2, Robin 2026-12-02; like Make's Maia, the
-//! builder never switches anything on itself).
+//! Claude Code, Codex, or GitHub Copilot writes it as a hook in hooks.toml
+//! (switched off), validates it with `sokki hooks list`, and answers with a
+//! card. The person tests and switches it on (design E2, Robin 2026-12-02;
+//! like Make's Maia, the builder never switches anything on itself).
 //!
 //! Stateless: each turn sends the whole conversation again, so nothing is
 //! kept in the CLI's sessions.
@@ -22,8 +22,15 @@ use crate::hooks::config;
 const HOOKS_GUIDE: &str = include_str!("../../../../HOOKS.md");
 
 /// Commands the builder may run in the hooks folder.
-pub const COMMANDS: [&str; 6] = [
-    "sokki hooks",
+///
+/// Only non-executing `sokki hooks` subcommands (`list`, `log`, `--help`) are
+/// permitted here: `sokki hooks run` and `sokki hooks test` execute arbitrary
+/// shell commands from `hooks.toml` in child subprocesses outside the agent's
+/// containment policy.
+pub const COMMANDS: [&str; 8] = [
+    "sokki hooks list",
+    "sokki hooks log",
+    "sokki hooks --help",
     "sokki search",
     "sokki meetings",
     "sokki tasks",
@@ -95,7 +102,7 @@ Rules:\n\
 - Files only in the current folder. Scripts honour SOKKI_HOOK_TEST=1: do everything except the real step (no mail, no post, no upload), and print what they would do.\n\
 - A step that needs a language model: `claude -p`, `codex exec`, or `copilot` (the person's {agent}, data goes to its maker) or `sokki ask` (local, nothing leaves the Mac). Say which in data_to.\n\
 - Logins and keys: never ask for them in the chat and never write them into files. If a service needs one, read it from an environment variable or the macOS keychain (`security find-generic-password`) and say in the reply which one the person has to set.\n\
-- Test it with `sokki hooks test NAME` and fix what fails. Run nothing else that sends data.\n\
+- Validate `hooks.toml` with `sokki hooks list` and fix any syntax errors. Never execute hooks from the builder: set `tested = false` and tell the person in `test_summary` to run `sokki hooks test NAME` before switching it on. Run nothing else that sends data.\n\
 - If the request is unclear, ask one short question instead (workflow.name empty).\n\
 - reply: two or three short sentences in {language}, what you built and how you tested it. workflow: the card, in {language}; when/then are one short sentence each; data_to lists who gets data besides the Mac (empty: nobody). When you asked a question, every workflow field is empty.\n\
 - Answer with the JSON object only.\n\n\
@@ -263,5 +270,18 @@ mod tests {
             s.contains("meeting.note_ready"),
             "HOOKS.md is in the prompt"
         );
+    }
+
+    #[test]
+    fn builder_commands_only_allow_non_executing_hook_subcommands() {
+        assert!(COMMANDS.contains(&"sokki hooks list"));
+        assert!(COMMANDS.contains(&"sokki hooks log"));
+        assert!(COMMANDS.contains(&"sokki hooks --help"));
+        assert!(
+            !COMMANDS.contains(&"sokki hooks"),
+            "bare `sokki hooks` would permit `run`/`test` subprocess execution outside containment"
+        );
+        assert!(!COMMANDS.iter().any(|c| c.starts_with("sokki hooks run")));
+        assert!(!COMMANDS.iter().any(|c| c.starts_with("sokki hooks test")));
     }
 }

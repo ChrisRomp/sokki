@@ -558,7 +558,10 @@ impl AgentPolicy {
             let is_symlink = std::fs::symlink_metadata(base_dir.join(cand))
                 .map(|m| m.file_type().is_symlink())
                 .unwrap_or(false);
-            if (looks_like_path || is_symlink) && !self.shell_path_allowed(base_dir, cand) {
+            if (looks_like_path || is_symlink)
+                && !resolve_path_strict(base_dir, Path::new(cand))
+                    .is_some_and(|resolved| resolved.starts_with(&self.workspace_dir))
+            {
                 return false;
             }
         }
@@ -1931,5 +1934,122 @@ while True:
         assert!(has_forbidden_shell_syntax(r"sokki search .\local.md"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_first_binary_is_allowed_as_command_but_rejected_as_argument() {
+        let root = std::env::temp_dir().join(format!(
+            "sokki-agent-pathfirst-arg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws = root.join("ws");
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let sokki_bin = bin_dir.join("sokki");
+        std::fs::write(&sokki_bin, "#!/bin/sh\n").unwrap();
+        let ws_file = ws.join("note.md");
+        std::fs::write(&ws_file, "hi").unwrap();
+
+        let policy = AgentPolicy::from_flags(
+            &ws,
+            &["sokki search", "chmod +x", "cp"],
+            Some(&bin_dir),
+            None,
+        )
+        .unwrap();
+
+        // Explicit path to `path_first/sokki` as argv[0] remains allowed.
+        let run_ok = make_req(
+            PermissionRequestKind::Shell,
+            json!({
+                "fullCommandText": format!("{} search note.md", sokki_bin.display()),
+                "possiblePaths": [sokki_bin.to_string_lossy(), ws_file.to_string_lossy()],
+            }),
+        );
+        assert!(
+            is_approved(&policy.evaluate(&run_ok)),
+            "path_first executable must remain allowed as argv[0]"
+        );
+
+        // Passing `path_first/sokki` as a filesystem argument must be rejected
+        // under `--workspace-only` even when the binary lives in `path_first`.
+        for cmd in [
+            format!("chmod +x {}", sokki_bin.display()),
+            format!("cp note.md {}", sokki_bin.display()),
+            format!("sokki search {}", sokki_bin.display()),
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({
+                    "fullCommandText": cmd,
+                    "possiblePaths": [sokki_bin.to_string_lossy()],
+                }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&req)),
+                "path_first binary must not be permitted as a filesystem argument: {cmd}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn non_executing_hook_allowlist_blocks_hooks_run_and_test() {
+        let ws = std::env::temp_dir().join(format!(
+            "sokki-agent-hooks-allow-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let policy = AgentPolicy::from_flags(
+            &ws,
+            &["sokki hooks list", "sokki hooks log", "sokki hooks --help"],
+            None,
+            None,
+        )
+        .unwrap();
+
+        for allowed in [
+            "sokki hooks list",
+            "sokki hooks list --json",
+            "sokki hooks log my-hook",
+            "sokki hooks --help",
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": allowed }),
+            );
+            assert!(
+                is_approved(&policy.evaluate(&req)),
+                "non-executing hook command should be approved: {allowed}"
+            );
+        }
+
+        for denied in [
+            "sokki hooks test my-hook",
+            "sokki hooks test",
+            "sokki hooks run my-hook",
+        ] {
+            let req = make_req(
+                PermissionRequestKind::Shell,
+                json!({ "fullCommandText": denied }),
+            );
+            assert!(
+                is_rejected(&policy.evaluate(&req)),
+                "executing hook command must be rejected: {denied}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&ws);
     }
 }

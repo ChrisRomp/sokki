@@ -1576,6 +1576,19 @@ impl WarmCopilot {
         }
     }
 
+    /// Creates a permanently closed warm Copilot handle that never spawns a
+    /// subprocess. Used when the owning pool has already entered synchronous
+    /// exit teardown.
+    pub fn new_closed(binary: PathBuf, model: String) -> Self {
+        let model = model.trim().to_string();
+        let client = sokki_copilot::WarmClient::new_closed(binary.clone(), model.clone());
+        Self {
+            binary,
+            model,
+            client,
+        }
+    }
+
     /// Starts the Copilot server in the background if it is not already warm
     /// and the account is not currently held at a usage limit.
     pub fn prime(&self) {

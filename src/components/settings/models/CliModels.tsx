@@ -67,15 +67,23 @@ export const isCli = (provider: string) => provider in CLI_INFO;
 /** The CLIs on this Mac with their login state; `null` while looking. */
 export function useFoundClis(enabled = true, refreshKey?: string) {
   const [found, setFound] = useState<FoundLlmCli[] | null>(null);
+  const latestRequest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setFound(null);
     const r = await commands.findLlmClis();
-    setFound(r.status === "ok" ? r.data : []);
+    if (request === latestRequest.current) {
+      setFound(r.status === "ok" ? r.data : []);
+    }
   }, []);
   // `enabled`: looked for only when needed (a meeting card asks only while
   // its summary waits). `refreshKey`: optional key (e.g. meetings.cli_path)
   // that re-runs discovery when a custom CLI path changes.
   useEffect(() => {
     if (enabled) void refresh();
+    return () => {
+      latestRequest.current += 1;
+    };
   }, [refresh, enabled, refreshKey]);
   return { found, refresh };
 }
